@@ -70,7 +70,7 @@ function gitFetch(config: JjConfig): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
       config.binaryPath,
-      ["git", "fetch", "--all-remotes"],
+      ["git", "fetch", "--all-remotes", "--tracked"],
       (error, stdout, stderr) => {
         if (error) {
           logger.error(
