@@ -21,16 +21,23 @@ external getExistingPRs: (
 @module("../lib/submit.js")
 external getGitHubConfig: (JJTypes.jjFunctions, string) => promise<'githubConfig> = "getGitHubConfig"
 
-let analyzeCommand = async (jjFunctions: JJTypes.jjFunctions, ~remote: string, ~dryRun: bool) => {
-  Console.log("Fetching from remote...")
+let analyzeCommand = async (
+  jjFunctions: JJTypes.jjFunctions,
+  jjConfig: JJTypes.jjConfig,
+  ~remote: string,
+  ~dryRun: bool,
+) => {
+  if jjConfig.autoFetch {
+    Console.log("Fetching from remote...")
 
-  try {
-    await jjFunctions.gitFetch()
-  } catch {
-  | Exn.Error(error) =>
-    Console.error(
-      "Error fetching from remote: " ++ error->Exn.message->Option.getOr("Unknown error"),
-    )
+    try {
+      await jjFunctions.gitFetch()
+    } catch {
+    | Exn.Error(error) =>
+      Console.error(
+        "Error fetching from remote: " ++ error->Exn.message->Option.getOr("Unknown error"),
+      )
+    }
   }
 
   Console.log("Building change graph from user bookmarks...")

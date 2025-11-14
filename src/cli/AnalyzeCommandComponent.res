@@ -252,6 +252,18 @@ let make = (
                 let bookmarksStr =
                   " (" ++
                   bookmarkNamesWithStatus->Array.join(", ") ++ ")"
+                let bookmarkNamesWithStatus = Utils.changeIdToLogEntry(
+                  changeGraph,
+                  changeId,
+                ).localBookmarks->Array.map(bookmarkName => {
+                  switch changeGraph.bookmarks->Map.get(bookmarkName) {
+                  | Some(bookmark) if bookmark.hasRemote && !bookmark.isSynced =>
+                    bookmarkName ++ "*"
+                  | Some(bookmark) if !bookmark.hasRemote => bookmarkName ++ "+"
+                  | _ => bookmarkName
+                  }
+                })
+                let bookmarksStr = " (" ++ bookmarkNamesWithStatus->Array.join(", ") ++ ")"
                 <Text wrap="truncate">
                   <Text
                     color=?{selectedChangeIdAncestors->Belt.Set.String.has(changeId)

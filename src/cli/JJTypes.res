@@ -53,7 +53,10 @@ type submissionAnalysis = {
 }
 
 // AIDEV-NOTE: Configuration for JJ binary and other settings
-type jjConfig = {binaryPath: string}
+type jjConfig = {
+  binaryPath: string,
+  autoFetch: bool,
+}
 
 type gitRemote = {
   name: string,

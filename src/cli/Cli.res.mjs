@@ -7,8 +7,10 @@ import * as Js_dict from "rescript/lib/es6/js_dict.js";
 import * as Nodeutil from "node:util";
 import * as Belt_Array from "rescript/lib/es6/belt_Array.js";
 import * as AuthCommand from "./AuthCommand.res.mjs";
+import * as ConfigCommand from "./ConfigCommand.res.mjs";
 import * as SubmitCommand from "./SubmitCommand.res.mjs";
 import * as AnalyzeCommand from "./AnalyzeCommand.res.mjs";
+import * as ConfigJs from "../lib/config.js";
 import * as JjUtilsJs from "../lib/jjUtils.js";
 import * as JsxRuntime from "react/jsx-runtime";
 import * as Caml_js_exceptions from "rescript/lib/es6/caml_js_exceptions.js";
@@ -23,6 +25,11 @@ function isGitHubRemote(prim) {
 }
 
 var help = "🔧 jj-stack - Jujutsu Git workflow automation\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nUSAGE:\n  jj-stack [COMMAND] [OPTIONS]\n\nCOMMANDS:\n  submit <bookmark>     Submit a bookmark and all downstack bookmarks as PRs\n    --dry-run           Show what would be done without making changes\n    --draft             Create PRs as drafts\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n\n  auth test             Test GitHub authentication\n  auth help             Show authentication help\n\n  help, --help, -h      Show this help message\n\nDEFAULT BEHAVIOR:\n  Running jj-stack without arguments analyzes and displays the current\n  graph of stacked bookmarks.\n\nEXAMPLES:\n  jj-stack                        # Show change graph\n  jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs\n  jj-stack submit feature-branch --dry-run  # Preview what would be done\n  jj-stack submit feature-branch --draft    # Create PRs as drafts\n  jj-stack submit feature-branch --remote upstream  # Use a specific remote\n  jj-stack auth test              # Test GitHub authentication\n\nFor more information, visit: https://github.com/keanemind/jj-stack\n";
+function readConfig(prim) {
+  return ConfigJs.readConfig();
+}
+
+var help = "🔧 jj-stack - Jujutsu Git workflow automation\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nUSAGE:\n  jj-stack [COMMAND] [OPTIONS]\n\nCOMMANDS:\n  submit <bookmark>     Submit a bookmark and all downstack bookmarks as PRs\n    --dry-run           Show what would be done without making changes\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n    --no-fetch          Skip automatic git fetch before running\n\n  config get <key>      Get a config value\n  config set <key> <value>  Set a config value\n  config list           List all config values\n\n  auth test             Test GitHub authentication\n  auth help             Show authentication help\n\n  help, --help, -h      Show this help message\n\nGLOBAL OPTIONS:\n  --no-fetch            Skip automatic git fetch (can be made persistent with config)\n\nDEFAULT BEHAVIOR:\n  Running jj-stack without arguments analyzes and displays the current\n  graph of stacked bookmarks.\n\nEXAMPLES:\n  jj-stack                        # Show change graph\n  jj-stack --no-fetch             # Show change graph without fetching\n  jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs\n  jj-stack submit feature-branch --dry-run  # Preview what would be done\n  jj-stack submit feature-branch --remote upstream  # Use a specific remote\n  jj-stack config set autoFetch false  # Disable auto-fetch permanently\n  jj-stack auth test              # Test GitHub authentication\n\nFor more information, visit: https://github.com/keanemind/jj-stack\n";
 
 async function resolveRemoteName(remotes, userSpecified) {
   if (userSpecified !== undefined) {
@@ -79,11 +86,7 @@ async function resolveRemoteName(remotes, userSpecified) {
 
 async function main() {
   try {
-    var jjPathResult = await Utils.getJJPath();
-    var jjConfig = {
-      binaryPath: jjPathResult.filepath
-    };
-    var jjFunctions = JjUtilsJs.createJjFunctions(jjConfig);
+    var config = await ConfigJs.readConfig();
     var parsed = Nodeutil.parseArgs({
           options: {
             remote: {
@@ -100,6 +103,10 @@ async function main() {
             help: {
               type: "boolean",
               short: "h",
+              default: false
+            },
+            "no-fetch": {
+              type: "boolean",
               default: false
             }
           },
@@ -124,6 +131,18 @@ async function main() {
     var isHelp = help$1 !== undefined ? (
         typeof help$1 === "string" ? Js_exn.raiseError("--help was used as a string") : help$1
       ) : false;
+    var noFetch = Js_dict.get(parsed.values, "no-fetch");
+    var noFetch$1 = noFetch !== undefined ? (
+        typeof noFetch === "string" ? Js_exn.raiseError("--no-fetch was used as a string") : noFetch
+      ) : false;
+    var autoFetch = noFetch$1 ? false : config.autoFetch;
+    var jjPathResult = await Utils.getJJPath();
+    var jjConfig_binaryPath = jjPathResult.filepath;
+    var jjConfig = {
+      binaryPath: jjConfig_binaryPath,
+      autoFetch: autoFetch
+    };
+    var jjFunctions = JjUtilsJs.createJjFunctions(jjConfig);
     var remotes = await jjFunctions.getGitRemoteList();
     var remoteName = await resolveRemoteName(remotes, remoteOpt);
     if (command === undefined) {
@@ -131,7 +150,7 @@ async function main() {
         console.log(help);
         return ;
       } else {
-        return await AnalyzeCommand.analyzeCommand(jjFunctions, remoteName, isDryRun);
+        return await AnalyzeCommand.analyzeCommand(jjFunctions, jjConfig, remoteName, isDryRun);
       }
     }
     switch (command) {
@@ -141,6 +160,8 @@ async function main() {
           } else {
             return await AuthCommand.authTestCommand();
           }
+      case "config" :
+          return await ConfigCommand.configCommand(subArg, Belt_Array.get(positionals, 2), Belt_Array.get(positionals, 3));
       case "help" :
           console.log(help);
           return ;
@@ -149,7 +170,7 @@ async function main() {
             console.error("Usage: jj-stack submit <bookmark-name> [--dry-run] [--draft] [--remote <name>]");
             return ;
           } else if (subArg !== undefined) {
-            return await SubmitCommand.submitCommand(jjFunctions, subArg, {
+            return await SubmitCommand.submitCommand(jjFunctions, jjConfig, subArg, {
                         dryRun: isDryRun,
                         draft: isDraft,
                         remote: remoteName
@@ -187,6 +208,7 @@ async function main() {
 export {
   createJjFunctions ,
   isGitHubRemote ,
+  readConfig ,
   help ,
   resolveRemoteName ,
   main ,

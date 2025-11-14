@@ -147,7 +147,7 @@ async function runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, 
   Process.exit(1);
 }
 
-async function submitCommand(jjFunctions, bookmarkName, options) {
+async function submitCommand(jjFunctions, jjConfig, bookmarkName, options) {
   var dryRun = options !== undefined ? Core__Option.getOr(options.dryRun, false) : false;
   var draft = options !== undefined ? Core__Option.getOr(options.draft, false) : false;
   var remote;
@@ -161,18 +161,21 @@ async function submitCommand(jjFunctions, bookmarkName, options) {
     console.log("🧪 DRY RUN: Simulating submission of bookmark: " + bookmarkName);
   } else {
     console.log("🚀 Submitting bookmark: " + bookmarkName);
-    console.log("Fetching from remote...");
-    try {
-      await jjFunctions.gitFetch();
-    }
-    catch (raw_error){
-      var error = Caml_js_exceptions.internalToOCamlException(raw_error);
-      if (error.RE_EXN_ID === Js_exn.$$Error) {
-        console.error("Error fetching from remote: " + Core__Option.getOr(error._1.message, "Unknown error"));
-      } else {
-        throw error;
+    if (jjConfig.autoFetch) {
+      console.log("Fetching from remote...");
+      try {
+        await jjFunctions.gitFetch();
+      }
+      catch (raw_error){
+        var error = Caml_js_exceptions.internalToOCamlException(raw_error);
+        if (error.RE_EXN_ID === Js_exn.$$Error) {
+          console.error("Error fetching from remote: " + Core__Option.getOr(error._1.message, "Unknown error"));
+        } else {
+          throw error;
+        }
       }
     }
+    
   }
   console.log("Building change graph from user bookmarks...");
   var changeGraph = await JjUtilsJs.buildChangeGraph(jjFunctions);

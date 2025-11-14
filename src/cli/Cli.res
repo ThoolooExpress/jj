@@ -14,6 +14,10 @@ external createJjFunctions: JJTypes.jjConfig => JJTypes.jjFunctions = "createJjF
 @module("../lib/jjUtils.js")
 external isGitHubRemote: string => bool = "isGitHubRemote"
 
+type jjStackConfig = {autoFetch: bool}
+@module("../lib/config.js")
+external readConfig: unit => promise<jjStackConfig> = "readConfig"
+
 @unboxed type argumentValue = String(string) | Boolean(bool)
 
 type parseArgsResult = {"values": Js.Dict.t<argumentValue>, "positionals": array<string>}
@@ -32,11 +36,19 @@ COMMANDS:
     --dry-run           Show what would be done without making changes
     --draft             Create PRs as drafts
     --remote <name>     Use the specified Git remote (must be a GitHub remote)
+    --no-fetch          Skip automatic git fetch before running
+
+  config get <key>      Get a config value
+  config set <key> <value>  Set a config value
+  config list           List all config values
 
   auth test             Test GitHub authentication
   auth help             Show authentication help
 
   help, --help, -h      Show this help message
+
+GLOBAL OPTIONS:
+  --no-fetch            Skip automatic git fetch (can be made persistent with config)
 
 DEFAULT BEHAVIOR:
   Running jj-stack without arguments analyzes and displays the current
@@ -44,10 +56,12 @@ DEFAULT BEHAVIOR:
 
 EXAMPLES:
   jj-stack                        # Show change graph
+  jj-stack --no-fetch             # Show change graph without fetching
   jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs
   jj-stack submit feature-branch --dry-run  # Preview what would be done
   jj-stack submit feature-branch --draft    # Create PRs as drafts
   jj-stack submit feature-branch --remote upstream  # Use a specific remote
+  jj-stack config set autoFetch false  # Disable auto-fetch permanently
   jj-stack auth test              # Test GitHub authentication
 
 For more information, visit: https://github.com/keanemind/jj-stack
@@ -121,12 +135,8 @@ let resolveRemoteName = async (
 @genType
 let main = async () => {
   try {
-    // AIDEV-NOTE: Initialize JJ functions once during CLI startup for efficiency
-    let jjPathResult = await Utils.getJJPath()
-    let jjConfig: JJTypes.jjConfig = {
-      binaryPath: jjPathResult.filepath,
-    }
-    let jjFunctions = createJjFunctions(jjConfig)
+    // AIDEV-NOTE: Read config file to get user preferences
+    let config = await readConfig()
 
     let parsed = parseArgs({
       "options": {
@@ -134,6 +144,7 @@ let main = async () => {
         "dry-run": {"type": "boolean", "default": false},
         "draft": {"type": "boolean", "default": false},
         "help": {"type": "boolean", "short": "h", "default": false},
+        "no-fetch": {"type": "boolean", "default": false},
       },
       "allowPositionals": true,
     })
@@ -174,6 +185,29 @@ let main = async () => {
       }
     | None => false
     }
+    let noFetch = switch Js.Dict.get(parsed["values"], "no-fetch") {
+    | Some(noFetch) =>
+      switch noFetch {
+      | Boolean(b) => b
+      | _ => Exn.raiseError("--no-fetch was used as a string")
+      }
+    | None => false
+    }
+
+    // AIDEV-NOTE: Determine autoFetch: --no-fetch flag overrides config
+    let autoFetch = if noFetch {
+      false
+    } else {
+      config.autoFetch
+    }
+
+    // AIDEV-NOTE: Initialize JJ functions once during CLI startup for efficiency
+    let jjPathResult = await Utils.getJJPath()
+    let jjConfig: JJTypes.jjConfig = {
+      binaryPath: jjPathResult.filepath,
+      autoFetch: autoFetch,
+    }
+    let jjFunctions = createJjFunctions(jjConfig)
 
     // AIDEV-NOTE: Always resolve remote name before command dispatch
     let remotes = await jjFunctions.getGitRemoteList()
@@ -184,10 +218,21 @@ let main = async () => {
       if isHelp {
         Console.log(help)
       } else {
-        await AnalyzeCommand.analyzeCommand(jjFunctions, ~remote=remoteName, ~dryRun=isDryRun)
+        await AnalyzeCommand.analyzeCommand(
+          jjFunctions,
+          jjConfig,
+          ~remote=remoteName,
+          ~dryRun=isDryRun,
+        )
       }
     | Some(cmd) =>
       switch cmd {
+      | "config" =>
+        await ConfigCommand.configCommand(
+          subArg,
+          Belt.Array.get(positionals, 2),
+          Belt.Array.get(positionals, 3),
+        )
       | "auth" =>
         if isHelp {
           AuthCommand.authHelpCommand()
@@ -205,6 +250,7 @@ let main = async () => {
           | Some(bookmarkName) =>
             await SubmitCommand.submitCommand(
               jjFunctions,
+              jjConfig,
               bookmarkName,
               ~options={dryRun: isDryRun, draft: isDraft, remote: remoteName},
             )

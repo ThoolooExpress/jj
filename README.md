@@ -205,7 +205,7 @@ jst
 
 Running `jst` without any arguments will:
 
-- Fetch from the remote repository
+- Fetch from the remote repository (can be disabled with `--no-fetch`)
 - Build a graph of your bookmarked changes
 - Display an interactive visualization of stacked bookmarks
 - Allow you to select a bookmark to submit directly from the graph
@@ -218,6 +218,35 @@ jst auth test
 
 # Show authentication help
 jst auth help
+```
+
+### Configuration
+
+jj-stack can be configured using the `config` command to set persistent preferences.
+
+```bash
+# List all configuration values
+jst config list
+
+# Get a specific configuration value
+jst config get autoFetch
+
+# Set a configuration value
+jst config set autoFetch false
+```
+
+#### Available Configuration Options
+
+- `autoFetch` (default: `true`): Automatically fetch from the remote repository before running commands. When set to `false`, jj-stack will skip the `jj git fetch` step, which can be useful if you want to work with your local state without syncing with the remote.
+
+You can also use the `--no-fetch` flag on any command to skip fetching for that invocation only, without changing the persistent configuration:
+
+```bash
+# Skip fetch for this invocation only
+jst --no-fetch
+
+# Skip fetch when submitting
+jst submit my-feature --no-fetch
 ```
 
 ### Submit a stack of bookmarks as PRs

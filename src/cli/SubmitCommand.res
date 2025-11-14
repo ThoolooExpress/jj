@@ -305,6 +305,7 @@ let runSubmit = async (
  */
 let submitCommand = async (
   jjFunctions: JJTypes.jjFunctions,
+  jjConfig: JJTypes.jjConfig,
   bookmarkName: string,
   ~options: option<submitOptions>=?,
 ): unit => {
@@ -330,14 +331,16 @@ let submitCommand = async (
   } else {
     Console.log(`🚀 Submitting bookmark: ${bookmarkName}`)
 
-    Console.log("Fetching from remote...")
-    try {
-      await jjFunctions.gitFetch()
-    } catch {
-    | Exn.Error(error) =>
-      Console.error(
-        "Error fetching from remote: " ++ error->Exn.message->Option.getOr("Unknown error"),
-      )
+    if jjConfig.autoFetch {
+      Console.log("Fetching from remote...")
+      try {
+        await jjFunctions.gitFetch()
+      } catch {
+      | Exn.Error(error) =>
+        Console.error(
+          "Error fetching from remote: " ++ error->Exn.message->Option.getOr("Unknown error"),
+        )
+      }
     }
   }
 

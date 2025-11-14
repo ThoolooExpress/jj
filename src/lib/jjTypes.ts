@@ -49,4 +49,5 @@ export interface ChangeGraph {
 // AIDEV-NOTE: Configuration for JJ binary and other settings
 export interface JjConfig {
   binaryPath: string;
+  autoFetch: boolean;
 }
