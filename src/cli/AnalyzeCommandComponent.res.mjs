@@ -174,9 +174,19 @@ function AnalyzeCommandComponent(props) {
                         return null;
                       }
                       var changeId = row.changeId;
-                      var tmp;
+                      var match;
                       if (changeId !== undefined) {
-                        var bookmarkNamesWithStatus = Utils.changeIdToLogEntry(changeGraph, changeId).localBookmarks.map(function (bookmarkName) {
+                        var bookmarksWithPRInfo = Utils.changeIdToLogEntry(changeGraph, changeId).localBookmarks.map(function (bookmarkName) {
+                              var prInfo = existingPRs !== undefined ? Caml_option.valFromOption(existingPRs).get(bookmarkName) : undefined;
+                              return [
+                                      bookmarkName,
+                                      Core__Option.map(prInfo, (function (pr) {
+                                              return pr.title;
+                                            }))
+                                    ];
+                            });
+                        var bookmarkNamesWithStatus = bookmarksWithPRInfo.map(function (param) {
+                              var bookmarkName = param[0];
                               var prInfo = existingPRs !== undefined ? Caml_option.valFromOption(existingPRs).get(bookmarkName) : undefined;
                               var bookmark = changeGraph.bookmarks.get(bookmarkName);
                               if (bookmark === undefined) {
@@ -195,38 +205,66 @@ function AnalyzeCommandComponent(props) {
                               } else if (!bookmark.hasRemote) {
                                 statusParts.push("new");
                               }
-                              if (statusParts.length > 0) {
-                                return bookmarkName + " [" + statusParts.join(", ") + "]";
-                              } else {
-                                return bookmarkName;
-                              }
+                              var syncMarker = bookmark.hasRemote && !bookmark.isSynced ? "*" : (
+                                  bookmark.hasRemote ? "" : "+"
+                                );
+                              var bookmarkWithMarker = bookmarkName + syncMarker;
+                              var statusStr = statusParts.length > 0 ? " [" + statusParts.join(", ") + "]" : "";
+                              return bookmarkWithMarker + statusStr;
                             });
                         var bookmarksStr = " (" + bookmarkNamesWithStatus.join(", ") + ")";
-                        tmp = JsxRuntime.jsxs($$Ink.Text, {
-                              children: [
-                                JsxRuntime.jsx($$Ink.Text, {
-                                      children: " " + changeId + bookmarksStr,
-                                      color: Belt_SetString.has(selectedChangeIdAncestors, changeId) ? "red" : undefined
-                                    }),
-                                isSelected ? " ← press enter to select this stack" : null
-                              ],
-                              wrap: "truncate"
+                        var prTitles = Core__Array.filterMap(bookmarksWithPRInfo, (function (param) {
+                                  return param[1];
+                                })).map(function (title) {
+                              var maxLength = 80;
+                              if (title.length <= maxLength) {
+                                return title;
+                              } else {
+                                return title.substring(0, maxLength - 3 | 0) + "...";
+                              }
                             });
+                        match = [
+                          bookmarksStr,
+                          prTitles
+                        ];
                       } else {
-                        tmp = null;
+                        match = [
+                          "",
+                          []
+                        ];
                       }
-                      return JsxRuntime.jsxs($$Ink.Text, {
+                      var prTitles$1 = match[1];
+                      var changeId$1 = row.changeId;
+                      return JsxRuntime.jsxs($$Ink.Box, {
                                   children: [
-                                    JsxRuntime.jsx($$Ink.Text, {
-                                          children: isSelected ? "▶ " : "  ",
-                                          color: isSelected ? "red" : "white"
+                                    JsxRuntime.jsxs($$Ink.Text, {
+                                          children: [
+                                            JsxRuntime.jsx($$Ink.Text, {
+                                                  children: isSelected ? "▶ " : "  ",
+                                                  color: isSelected ? "red" : "white"
+                                                }),
+                                            JsxRuntime.jsx($$Ink.Text, {
+                                                  children: row.chars.join("")
+                                                }),
+                                            changeId$1 !== undefined ? JsxRuntime.jsxs($$Ink.Text, {
+                                                    children: [
+                                                      JsxRuntime.jsx($$Ink.Text, {
+                                                            children: " " + changeId$1 + match[0],
+                                                            color: Belt_SetString.has(selectedChangeIdAncestors, changeId$1) ? "red" : undefined
+                                                          }),
+                                                      isSelected ? " ← press enter to select this stack" : null
+                                                    ],
+                                                    wrap: "truncate"
+                                                  }) : null
+                                          ],
+                                          wrap: "truncate"
                                         }),
-                                    JsxRuntime.jsx($$Ink.Text, {
-                                          children: row.chars.join("")
-                                        }),
-                                    tmp
+                                    prTitles$1.length > 0 ? JsxRuntime.jsx($$Ink.Text, {
+                                            children: "     \"" + Core__Option.getOr(prTitles$1[0], "") + "\"",
+                                            dimColor: true
+                                          }) : null
                                   ],
-                                  wrap: "truncate"
+                                  flexDirection: "column"
                                 }, itemIndex.toString());
                     }),
                 JsxRuntime.jsx($$Ink.Text, {

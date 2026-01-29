@@ -206,17 +206,32 @@ let make = (
         let isSelected = itemIndex == uiState.selectedIndex
 
         switch output[itemIndex] {
-        | Some(row) =>
-          <Text key={itemIndex->Int.toString} wrap="truncate">
-            <Text color={isSelected ? "red" : "white"}>
-              {React.string(isSelected ? "▶ " : "  ")}
-            </Text>
-            <Text> {React.string(`${row.chars->Array.join("")}`)} </Text>
-            {switch row.changeId {
+        | Some(row) => {
+            // Helper function to truncate PR title
+            let truncateTitle = (title: string, maxLength: int) => {
+              if String.length(title) <= maxLength {
+                title
+              } else {
+                String.substring(title, ~start=0, ~end=maxLength - 3) ++ "..."
+              }
+            }
+
+            // Collect PR info and build bookmark display strings
+            let (bookmarksStr, prTitles) = switch row.changeId {
             | Some(changeId) => {
-                let bookmarkNamesWithStatus =
+                // Collect PR info for all bookmarks on this change
+                let bookmarksWithPRInfo =
                   Utils.changeIdToLogEntry(changeGraph, changeId).localBookmarks
                   ->Array.map(bookmarkName => {
+                    let prInfo = switch existingPRs {
+                    | Some(prs) => prs->Map.get(bookmarkName)
+                    | None => None
+                    }
+                    (bookmarkName, prInfo->Option.map(pr => pr.title))
+                  })
+
+                let bookmarkNamesWithStatus =
+                  bookmarksWithPRInfo->Array.map(((bookmarkName, _prTitle)) => {
                     let prInfo = switch existingPRs {
                     | Some(prs) => prs->Map.get(bookmarkName)
                     | None => None
@@ -240,43 +255,69 @@ let make = (
                           statusParts->Array.push("new")
                         }
 
-                        if statusParts->Array.length > 0 {
-                          bookmarkName ++ " [" ++ statusParts->Array.join(", ") ++ "]"
+                        // Add sync markers
+                        let syncMarker = if bookmark.hasRemote && !bookmark.isSynced {
+                          "*"
+                        } else if !bookmark.hasRemote {
+                          "+"
                         } else {
-                          bookmarkName
+                          ""
                         }
+
+                        // Build bookmark display string (without PR title)
+                        let bookmarkWithMarker = bookmarkName ++ syncMarker
+                        let statusStr = if statusParts->Array.length > 0 {
+                          " [" ++ statusParts->Array.join(", ") ++ "]"
+                        } else {
+                          ""
+                        }
+
+                        bookmarkWithMarker ++ statusStr
                       }
                     | None => bookmarkName
                     }
                   })
-                let bookmarksStr =
-                  " (" ++
-                  bookmarkNamesWithStatus->Array.join(", ") ++ ")"
-                let bookmarkNamesWithStatus = Utils.changeIdToLogEntry(
-                  changeGraph,
-                  changeId,
-                ).localBookmarks->Array.map(bookmarkName => {
-                  switch changeGraph.bookmarks->Map.get(bookmarkName) {
-                  | Some(bookmark) if bookmark.hasRemote && !bookmark.isSynced =>
-                    bookmarkName ++ "*"
-                  | Some(bookmark) if !bookmark.hasRemote => bookmarkName ++ "+"
-                  | _ => bookmarkName
-                  }
-                })
+
                 let bookmarksStr = " (" ++ bookmarkNamesWithStatus->Array.join(", ") ++ ")"
-                <Text wrap="truncate">
-                  <Text
-                    color=?{selectedChangeIdAncestors->Belt.Set.String.has(changeId)
-                      ? Some("red")
-                      : None}>
-                    {React.string(` ${changeId}${bookmarksStr}`)}
-                  </Text>
-                  {isSelected ? React.string(" ← press enter to select this stack") : React.null}
-                </Text>
+
+                // Collect PR titles to display on next line
+                let prTitles =
+                  bookmarksWithPRInfo
+                  ->Array.filterMap(((_, prTitle)) => prTitle)
+                  ->Array.map(title => truncateTitle(title, 80))
+
+                (bookmarksStr, prTitles)
               }
-            | None => React.null
-            }}
-          </Text>
+            | None => ("", [])
+            }
+
+            <Box key={itemIndex->Int.toString} flexDirection="column">
+              <Text wrap="truncate">
+                <Text color={isSelected ? "red" : "white"}>
+                  {React.string(isSelected ? "▶ " : "  ")}
+                </Text>
+                <Text> {React.string(`${row.chars->Array.join("")}`)} </Text>
+                {switch row.changeId {
+                | Some(changeId) =>
+                  <Text wrap="truncate">
+                    <Text
+                      color=?{selectedChangeIdAncestors->Belt.Set.String.has(changeId)
+                        ? Some("red")
+                        : None}>
+                      {React.string(` ${changeId}${bookmarksStr}`)}
+                    </Text>
+                    {isSelected ? React.string(" ← press enter to select this stack") : React.null}
+                  </Text>
+                | None => React.null
+                }}
+              </Text>
+              {prTitles->Array.length > 0
+                ? <Text dimColor=true>
+                    {React.string("     \"" ++ prTitles->Array.get(0)->Option.getOr("") ++ "\"")}
+                  </Text>
+                : React.null}
+            </Box>
+          }
         | None => React.null
         }
       }),

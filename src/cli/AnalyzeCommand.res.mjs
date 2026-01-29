@@ -25,17 +25,6 @@ function getGitHubConfig(prim0, prim1) {
   return SubmitJs.getGitHubConfig(prim0, prim1);
 }
 
-async function analyzeCommand(jjFunctions, remote, dryRun) {
-  console.log("Fetching from remote...");
-  try {
-    await jjFunctions.gitFetch();
-  }
-  catch (raw_error){
-    var error = Caml_js_exceptions.internalToOCamlException(raw_error);
-    if (error.RE_EXN_ID === Js_exn.$$Error) {
-      console.error("Error fetching from remote: " + Core__Option.getOr(error._1.message, "Unknown error"));
-    } else {
-      throw error;
 async function analyzeCommand(jjFunctions, jjConfig, remote, dryRun) {
   if (jjConfig.autoFetch) {
     console.log("Fetching from remote...");
