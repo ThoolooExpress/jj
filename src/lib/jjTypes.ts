@@ -4,6 +4,7 @@ export interface LogEntry {
   authorName: string;
   authorEmail: string;
   descriptionFirstLine: string;
+  description: string;
   parents: string[];
   localBookmarks: string[];
   remoteBookmarks: string[];
