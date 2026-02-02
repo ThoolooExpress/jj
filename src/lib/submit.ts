@@ -454,7 +454,7 @@ async function findCommentData(
 }
 
 /**
- * Check for existing PRs for all bookmarks
+ * Check for existing PRs for all bookmarks (parallelized for performance)
  */
 export async function getExistingPRs(
   octokit: Octokit,
@@ -464,15 +464,29 @@ export async function getExistingPRs(
 ): Promise<Map<string, PullRequestListItem>> {
   const results = new Map<string, PullRequestListItem>();
 
-  for (const bookmark of bookmarks) {
-    const existingPR = await findExistingPR(
-      octokit,
-      owner,
-      repo,
-      bookmark.name,
-    );
-    if (existingPR) {
-      results.set(bookmark.name, existingPR);
+  // Fire all PR lookups in parallel
+  const prResults = await Promise.all(
+    bookmarks.map(async (bookmark) => {
+      try {
+        const existingPR = await findExistingPR(
+          octokit,
+          owner,
+          repo,
+          bookmark.name,
+        );
+        return { bookmarkName: bookmark.name, pr: existingPR };
+      } catch (error) {
+        // If a single PR lookup fails, log but don't fail the entire operation
+        console.error(`Failed to fetch PR for ${bookmark.name}:`, error);
+        return { bookmarkName: bookmark.name, pr: null };
+      }
+    }),
+  );
+
+  // Build the result map
+  for (const { bookmarkName, pr } of prResults) {
+    if (pr) {
+      results.set(bookmarkName, pr);
     }
   }
 

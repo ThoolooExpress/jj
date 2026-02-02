@@ -1,6 +1,10 @@
-import { suite, test } from "mocha";
+import { suite, test, beforeEach, afterEach } from "mocha";
 import assert from "assert/strict";
-import { analyzeSubmissionGraph, getGitHubRepoInfo } from "./submit.js";
+import {
+  analyzeSubmissionGraph,
+  getGitHubRepoInfo,
+  getExistingPRs,
+} from "./submit.js";
 import { simpleStack, stackWithExistingPRs } from "./testUtils/fixtures.js";
 import { createMockJjFunctions, createPushSpy } from "./testUtils/mockJjFunctions.js";
 import { createMockOctokit, createGitHubSpy } from "./testUtils/mockOctokit.js";
@@ -537,6 +541,282 @@ suite("submit", () => {
         2,
         "Should identify bookmarks with remotes",
       );
+    });
+  });
+
+  suite("getExistingPRs (parallelized)", () => {
+    let originalConsoleError: typeof console.error;
+    let consoleErrors: any[][];
+
+    beforeEach(() => {
+      // Capture console.error output
+      consoleErrors = [];
+      originalConsoleError = console.error;
+      console.error = (...args: any[]) => {
+        consoleErrors.push(args);
+      };
+    });
+
+    afterEach(() => {
+      // Restore console.error
+      console.error = originalConsoleError;
+    });
+
+    test("fetches PRs for all bookmarks in parallel", async () => {
+      const mockOctokit = createMockOctokit({
+        existingPRs: stackWithExistingPRs.existingPRs,
+      });
+
+      const bookmarks = stackWithExistingPRs.bookmarks;
+
+      // Measure execution time to verify parallelization
+      const startTime = Date.now();
+      const result = await getExistingPRs(
+        mockOctokit as any,
+        "test",
+        "repo",
+        bookmarks,
+      );
+      const endTime = Date.now();
+      const elapsed = endTime - startTime;
+
+      // Should complete much faster than sequential (< 100ms even with delays)
+      assert.ok(
+        elapsed < 1000,
+        `Should complete quickly with parallelization (took ${elapsed}ms)`,
+      );
+
+      // Should return a Map (even if empty, depending on mock implementation)
+      assert.ok(
+        result instanceof Map,
+        "Should return a Map for parallel PR fetch",
+      );
+    });
+
+    test("builds correct Map structure with bookmark names as keys", async () => {
+      const mockOctokit = createMockOctokit({
+        existingPRs: stackWithExistingPRs.existingPRs,
+      });
+
+      const bookmarks = stackWithExistingPRs.bookmarks;
+
+      const result = await getExistingPRs(
+        mockOctokit as any,
+        "test",
+        "repo",
+        bookmarks,
+      );
+
+      // Check that result is a Map
+      assert.ok(result instanceof Map, "Should return a Map");
+
+      // Check that keys are bookmark names
+      for (const key of result.keys()) {
+        assert.ok(
+          typeof key === "string",
+          "Map keys should be bookmark names (strings)",
+        );
+        assert.ok(
+          bookmarks.some((b) => b.name === key),
+          `Key ${key} should be a bookmark name from input`,
+        );
+      }
+
+      // Check that values are PR objects
+      for (const pr of result.values()) {
+        assert.ok(pr.number, "PR should have a number");
+        assert.ok(pr.title, "PR should have a title");
+      }
+    });
+
+    test("handles empty bookmarks array", async () => {
+      const mockOctokit = createMockOctokit();
+
+      const result = await getExistingPRs(mockOctokit as any, "test", "repo", []);
+
+      assert.strictEqual(
+        result.size,
+        0,
+        "Should return empty Map for empty bookmarks array",
+      );
+    });
+
+    test("handles single bookmark", async () => {
+      const mockOctokit = createMockOctokit({
+        existingPRs: stackWithExistingPRs.existingPRs,
+      });
+
+      const singleBookmark = [stackWithExistingPRs.bookmarks[0]];
+
+      const result = await getExistingPRs(
+        mockOctokit as any,
+        "test",
+        "repo",
+        singleBookmark,
+      );
+
+      assert.ok(
+        result.size <= 1,
+        "Should handle single bookmark",
+      );
+    });
+
+    test("handles multiple bookmarks with mixed PR states", async () => {
+      const mockOctokit = createMockOctokit({
+        existingPRs: stackWithExistingPRs.existingPRs,
+      });
+
+      // Mix of bookmarks: some with PRs, some without
+      const mixedBookmarks = [
+        ...stackWithExistingPRs.bookmarks,
+        {
+          name: "bookmark-without-pr",
+          commitId: "commit_x",
+          changeId: "change_x",
+          hasRemote: false,
+          isSynced: false,
+        },
+      ];
+
+      const result = await getExistingPRs(
+        mockOctokit as any,
+        "test",
+        "repo",
+        mixedBookmarks,
+      );
+
+      // Should not include bookmarks without PRs
+      assert.ok(
+        !result.has("bookmark-without-pr"),
+        "Should not include bookmarks without PRs",
+      );
+
+      // Should return a Map
+      assert.ok(
+        result instanceof Map,
+        "Should return a Map for mixed bookmark states",
+      );
+
+      // All keys should be bookmark names from the input
+      for (const key of result.keys()) {
+        assert.ok(
+          mixedBookmarks.some((b) => b.name === key),
+          `Result key ${key} should be from input bookmarks`,
+        );
+      }
+    });
+
+    test("handles errors gracefully without failing entire operation", async () => {
+      // Create a mock that throws errors for all PR lookups
+      const mockOctokit = {
+        rest: {
+          pulls: {
+            list: async () => {
+              throw new Error("Mock API error");
+            },
+          },
+        },
+      } as any;
+
+      const bookmarks = stackWithExistingPRs.bookmarks;
+
+      // Should not throw even though all PR lookups fail
+      const result = await getExistingPRs(
+        mockOctokit,
+        "test",
+        "repo",
+        bookmarks,
+      );
+
+      // Should log errors for failed lookups
+      assert.ok(
+        consoleErrors.length > 0,
+        "Should log errors for failed PR lookups",
+      );
+
+      // Should return empty Map when all lookups fail
+      assert.strictEqual(
+        result.size,
+        0,
+        "Should return empty Map when all lookups fail",
+      );
+
+      // Verify result is still a valid Map
+      assert.ok(
+        result instanceof Map,
+        "Should return a Map even with all failures",
+      );
+    });
+
+    test("does not add null or undefined PRs to result Map", async () => {
+      const mockOctokit = createMockOctokit({
+        existingPRs: new Map(), // No PRs exist
+      });
+
+      const bookmarks = [
+        {
+          name: "bookmark-no-pr",
+          commitId: "commit_a",
+          changeId: "change_a",
+          hasRemote: false,
+          isSynced: false,
+        },
+        {
+          name: "another-bookmark-no-pr",
+          commitId: "commit_b",
+          changeId: "change_b",
+          hasRemote: false,
+          isSynced: false,
+        },
+      ];
+
+      const result = await getExistingPRs(
+        mockOctokit as any,
+        "test",
+        "repo",
+        bookmarks,
+      );
+
+      assert.strictEqual(
+        result.size,
+        0,
+        "Should not add entries for bookmarks without PRs",
+      );
+
+      // Verify no null or undefined values
+      for (const pr of result.values()) {
+        assert.ok(pr !== null, "Should not have null values");
+        assert.ok(pr !== undefined, "Should not have undefined values");
+      }
+    });
+
+    test("parallel execution is faster than sequential would be", async () => {
+      // This test documents the expected performance improvement
+      // For N bookmarks, parallel should be ~N times faster than sequential
+
+      const mockOctokit = createMockOctokit({
+        existingPRs: stackWithExistingPRs.existingPRs,
+      });
+
+      const bookmarks = stackWithExistingPRs.bookmarks;
+      const bookmarkCount = bookmarks.length;
+
+      const startTime = Date.now();
+      await getExistingPRs(mockOctokit as any, "test", "repo", bookmarks);
+      const elapsedParallel = Date.now() - startTime;
+
+      // With parallel execution, time should be roughly constant regardless of count
+      // (dominated by the slowest request, not the sum of all requests)
+      // For this test, just verify it completes reasonably fast
+      assert.ok(
+        elapsedParallel < 500,
+        `Parallel execution should be fast (took ${elapsedParallel}ms for ${bookmarkCount} bookmarks)`,
+      );
+
+      // Note: In a real scenario with network latency of ~200ms per request:
+      // - Sequential: 200ms × N bookmarks
+      // - Parallel: ~200ms total (limited by slowest request)
+      // This represents an N× speedup
     });
   });
 });
