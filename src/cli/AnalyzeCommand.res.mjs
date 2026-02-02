@@ -41,7 +41,10 @@ async function analyzeCommand(jjFunctions, jjConfig, remote, dryRun) {
     }
   }
   console.log("Building change graph from user bookmarks...");
+  var startBuildGraph = Date.now();
   var changeGraph = await JjUtilsJs.buildChangeGraph(jjFunctions);
+  var buildGraphTime = Date.now() - startBuildGraph;
+  console.log("⏱️  Built change graph in " + (buildGraphTime | 0).toString() + "ms");
   if (changeGraph.excludedBookmarkCount > 0) {
     console.log("ℹ️  Found " + changeGraph.excludedBookmarkCount.toString() + " bookmarks on merge commits or their descendants, ignoring.\n   jj-stack works with linear stacking workflows. Consider using 'jj rebase' to linearize your history before creating stacked pull requests.");
     console.log();
@@ -50,6 +53,7 @@ async function analyzeCommand(jjFunctions, jjConfig, remote, dryRun) {
     console.log("No bookmark stacks found. Create bookmarks with `jj bookmark create` first.");
     PervasivesU.exit(0);
   }
+  var startVisualization = Date.now();
   var inDegrees = new Map();
   changeGraph.bookmarkedChangeAdjacencyList.forEach(function (parentChangeId) {
         inDegrees.set(parentChangeId, Core__Option.getOr(inDegrees.get(parentChangeId), 0) + 1 | 0);
@@ -160,6 +164,9 @@ async function analyzeCommand(jjFunctions, jjConfig, remote, dryRun) {
         chars: " ○ trunk()".split(""),
         changeId: undefined
       });
+  var visualizationTime = Date.now() - startVisualization;
+  console.log("⏱️  Generated visualization in " + (visualizationTime | 0).toString() + "ms");
+  var startPRFetch = Date.now();
   var existingPRs;
   try {
     var githubConfig = await SubmitJs.getGitHubConfig(jjFunctions, remote);
@@ -167,9 +174,14 @@ async function analyzeCommand(jjFunctions, jjConfig, remote, dryRun) {
     changeGraph.bookmarks.forEach(function (bookmark) {
           allBookmarks.push(bookmark);
         });
-    existingPRs = Caml_option.some(await getExistingPRs(githubConfig.octokit, githubConfig.owner, githubConfig.repo, allBookmarks));
+    var prs = await getExistingPRs(githubConfig.octokit, githubConfig.owner, githubConfig.repo, allBookmarks);
+    var prFetchTime = Date.now() - startPRFetch;
+    console.log("⏱️  Fetched PR status in " + (prFetchTime | 0).toString() + "ms");
+    existingPRs = Caml_option.some(prs);
   }
   catch (exn){
+    var prFetchTime$1 = Date.now() - startPRFetch;
+    console.log("⏱️  Skipped PR fetch in " + (prFetchTime$1 | 0).toString() + "ms (not a GitHub remote)");
     existingPRs = undefined;
   }
   console.log();

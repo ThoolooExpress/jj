@@ -41,7 +41,10 @@ let analyzeCommand = async (
   }
 
   Console.log("Building change graph from user bookmarks...")
+  let startBuildGraph = Date.now()
   let changeGraph = await buildChangeGraph(jjFunctions)
+  let buildGraphTime = Date.now() -. startBuildGraph
+  Console.log(`⏱️  Built change graph in ${buildGraphTime->Int.fromFloat->Int.toString}ms`)
 
   // AIDEV-NOTE: Show user message if any bookmarks were excluded due to merge commits
   if changeGraph.excludedBookmarkCount > 0 {
@@ -57,6 +60,7 @@ let analyzeCommand = async (
     exit(0)
   }
 
+  let startVisualization = Date.now()
   let inDegrees = Map.make()
   changeGraph.bookmarkedChangeAdjacencyList->Map.forEach(parentChangeId => {
     inDegrees->Map.set(parentChangeId, inDegrees->Map.get(parentChangeId)->Option.getOr(0) + 1)
@@ -173,8 +177,11 @@ let analyzeCommand = async (
 
   // Add trunk line to the output array so all graph rendering is consistent
   output->Array.push({chars: " ○ trunk()"->String.split(""), changeId: None})
+  let visualizationTime = Date.now() -. startVisualization
+  Console.log(`⏱️  Generated visualization in ${visualizationTime->Int.fromFloat->Int.toString}ms`)
 
   // Check for existing PRs (if this is a GitHub remote)
+  let startPRFetch = Date.now()
   let existingPRs = try {
     let githubConfig = await getGitHubConfig(jjFunctions, remote)
     let allBookmarks = []
@@ -187,9 +194,15 @@ let analyzeCommand = async (
       githubConfig["repo"],
       allBookmarks,
     )
+    let prFetchTime = Date.now() -. startPRFetch
+    Console.log(`⏱️  Fetched PR status in ${prFetchTime->Int.fromFloat->Int.toString}ms`)
     Some(prs)
   } catch {
-  | _ => None // Not a GitHub remote or authentication failed
+  | _ => {
+      let prFetchTime = Date.now() -. startPRFetch
+      Console.log(`⏱️  Skipped PR fetch in ${prFetchTime->Int.fromFloat->Int.toString}ms (not a GitHub remote)`)
+      None // Not a GitHub remote or authentication failed
+    }
   }
 
   Console.log() // add space between the above logs and the component
