@@ -173,6 +173,13 @@ function AnalyzeCommandComponent(props) {
                       if (row === undefined) {
                         return null;
                       }
+                      var truncateTitle = function (title, maxLength) {
+                        if (title.length <= maxLength) {
+                          return title;
+                        } else {
+                          return title.substring(0, maxLength - 3 | 0) + "...";
+                        }
+                      };
                       var changeId = row.changeId;
                       var match;
                       if (changeId !== undefined) {
@@ -216,12 +223,7 @@ function AnalyzeCommandComponent(props) {
                         var prTitles = Core__Array.filterMap(bookmarksWithPRInfo, (function (param) {
                                   return param[1];
                                 })).map(function (title) {
-                              var maxLength = 80;
-                              if (title.length <= maxLength) {
-                                return title;
-                              } else {
-                                return title.substring(0, maxLength - 3 | 0) + "...";
-                              }
+                              return truncateTitle(title, 80);
                             });
                         match = [
                           bookmarksStr,
@@ -235,6 +237,24 @@ function AnalyzeCommandComponent(props) {
                       }
                       var prTitles$1 = match[1];
                       var changeId$1 = row.changeId;
+                      var match$1 = prTitles$1.length > 0;
+                      var match$2 = row.changeId;
+                      var tmp;
+                      if (match$1) {
+                        tmp = JsxRuntime.jsx($$Ink.Text, {
+                              children: "     \"" + Core__Option.getOr(prTitles$1[0], "") + "\"",
+                              dimColor: true
+                            });
+                      } else if (match$2 !== undefined) {
+                        var logEntry = Utils.changeIdToLogEntry(changeGraph, match$2);
+                        var descriptionLine = "     \"" + truncateTitle(logEntry.descriptionFirstLine, 80) + "\"";
+                        tmp = JsxRuntime.jsx($$Ink.Text, {
+                              children: descriptionLine,
+                              dimColor: true
+                            });
+                      } else {
+                        tmp = null;
+                      }
                       return JsxRuntime.jsxs($$Ink.Box, {
                                   children: [
                                     JsxRuntime.jsxs($$Ink.Text, {
@@ -259,10 +279,7 @@ function AnalyzeCommandComponent(props) {
                                           ],
                                           wrap: "truncate"
                                         }),
-                                    prTitles$1.length > 0 ? JsxRuntime.jsx($$Ink.Text, {
-                                            children: "     \"" + Core__Option.getOr(prTitles$1[0], "") + "\"",
-                                            dimColor: true
-                                          }) : null
+                                    tmp
                                   ],
                                   flexDirection: "column"
                                 }, itemIndex.toString());

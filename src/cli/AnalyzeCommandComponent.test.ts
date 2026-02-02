@@ -187,6 +187,70 @@ suite("AnalyzeCommandComponent", () => {
       );
     });
 
+    test("shows description first line for changes without PRs", () => {
+      const changeGraph: ChangeGraph = simpleStack.changeGraph;
+      const output: OutputRow[] = [
+        { chars: ["│", " ", "○", " ", "change_c"], changeId: "change_c" },
+        { chars: ["│", " ", "○", " ", "change_b"], changeId: "change_b" },
+      ];
+
+      const { lastFrame } = render(
+        React.createElement(AnalyzeCommandComponent, {
+          changeGraph,
+          output,
+          existingPRs: undefined,
+          onSelect: () => {},
+          onExit: () => {},
+        }),
+      );
+
+      const plainOutput = stripAnsi(lastFrame()!);
+
+      // Should show description first lines
+      assert.ok(
+        plainOutput.includes("Add feature C"),
+        "Should display description first line for change_c",
+      );
+      assert.ok(
+        plainOutput.includes("Add feature B"),
+        "Should display description first line for change_b",
+      );
+    });
+
+    test("prefers PR titles over description lines when PR exists", () => {
+      const changeGraph: ChangeGraph = stackWithExistingPRs.changeGraph;
+      const output: OutputRow[] = [
+        { chars: ["│", " ", "○", " ", "change_c"], changeId: "change_c" },
+        { chars: ["│", " ", "○", " ", "change_a"], changeId: "change_a" },
+      ];
+
+      const existingPRs = stackWithExistingPRs.existingPRs;
+
+      const { lastFrame } = render(
+        React.createElement(AnalyzeCommandComponent, {
+          changeGraph,
+          output,
+          existingPRs: existingPRs,
+          onSelect: () => {},
+          onExit: () => {},
+        }),
+      );
+
+      const plainOutput = stripAnsi(lastFrame()!);
+
+      // change_c has a PR, should show PR title
+      assert.ok(
+        plainOutput.includes("Third change"),
+        "Should display PR title for change with PR",
+      );
+
+      // change_a has no PR, should show description
+      assert.ok(
+        plainOutput.includes("First change"),
+        "Should display description first line for change without PR",
+      );
+    });
+
     test("displays [new] badge for bookmarks not pushed", () => {
       const changeGraph: ChangeGraph = simpleStack.changeGraph;
       const output: OutputRow[] = [

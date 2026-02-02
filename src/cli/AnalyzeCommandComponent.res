@@ -311,11 +311,20 @@ let make = (
                 | None => React.null
                 }}
               </Text>
-              {prTitles->Array.length > 0
-                ? <Text dimColor=true>
-                    {React.string("     \"" ++ prTitles->Array.get(0)->Option.getOr("") ++ "\"")}
-                  </Text>
-                : React.null}
+              {switch (prTitles->Array.length > 0, row.changeId) {
+              | (true, _) =>
+                // Show PR title if it exists
+                <Text dimColor=true>
+                  {React.string("     \"" ++ prTitles->Array.get(0)->Option.getOr("") ++ "\"")}
+                </Text>
+              | (false, Some(changeId)) =>
+                // Show description first line if no PR exists
+                let logEntry = Utils.changeIdToLogEntry(changeGraph, changeId)
+                let descriptionLine =
+                  "     \"" ++ truncateTitle(logEntry.descriptionFirstLine, 80) ++ "\""
+                <Text dimColor=true> {React.string(descriptionLine)} </Text>
+              | (false, None) => React.null
+              }}
             </Box>
           }
         | None => React.null
