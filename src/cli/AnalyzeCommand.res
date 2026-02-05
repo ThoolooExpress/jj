@@ -248,6 +248,7 @@ let analyzeCommand = async (
         dryRun,
         draft,
         remote,
+        false, // forceDescription - not available in analyze mode
       )
     }
   | None => {

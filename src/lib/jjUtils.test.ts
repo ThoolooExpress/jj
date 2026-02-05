@@ -125,6 +125,7 @@ suite("stack detection", () => {
         ]),
       getDefaultBranch: () => Promise.resolve("main"),
       pushBookmark: () => Promise.resolve(),
+      setDescription: () => Promise.resolve(),
     };
 
     const result = await buildChangeGraph(mockJj);
@@ -466,6 +467,7 @@ suite("stack detection", () => {
         ]),
       getDefaultBranch: () => Promise.resolve("main"),
       pushBookmark: () => Promise.resolve(),
+      setDescription: () => Promise.resolve(),
     };
 
     const result = await buildChangeGraph(mockJj);

@@ -22,6 +22,7 @@ export type JjFunctions = {
   getGitRemoteList: () => Promise<Array<{ name: string; url: string }>>;
   getDefaultBranch: () => Promise<string>;
   pushBookmark: (bookmarkName: string, remote: string) => Promise<void>;
+  setDescription: (bookmark: string, description: string) => Promise<void>;
 };
 
 /**
@@ -60,6 +61,8 @@ export function createJjFunctions(config: JjConfig): JjFunctions {
     getDefaultBranch: () => getDefaultBranch(config),
     pushBookmark: (bookmarkName, remote) =>
       pushBookmark(config, bookmarkName, remote),
+    setDescription: (bookmark, description) =>
+      setDescription(config, bookmark, description),
   };
 }
 
@@ -754,6 +757,36 @@ function pushBookmark(
         logger.debug(
           `Successfully pushed bookmark ${bookmarkName} to ${remote}`,
         );
+        resolve();
+      },
+    );
+  });
+}
+
+/**
+ * Set the description of a change (commit message)
+ */
+function setDescription(
+  config: JjConfig,
+  bookmark: string,
+  description: string,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      config.binaryPath,
+      ["describe", "-r", bookmark, "-m", description],
+      (error, stdout, stderr) => {
+        if (error) {
+          logger.error(
+            `Failed to set description for ${bookmark}: ${(error as Error).toString()}`,
+          );
+          return reject(error as Error);
+        }
+        if (stderr) {
+          logger.warn(`Set description warnings: ${stderr}`);
+        }
+
+        logger.debug(`Successfully set description for ${bookmark}`);
         resolve();
       },
     );

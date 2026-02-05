@@ -17,20 +17,24 @@ function analyzeSubmissionGraph(prim0, prim1) {
   return SubmitJs.analyzeSubmissionGraph(prim0, prim1);
 }
 
-function createSubmissionPlan(prim0, prim1, prim2, prim3, prim4, prim5) {
-  return SubmitJs.createSubmissionPlan(prim0, prim1, prim2, prim3, prim4, prim5);
+function createSubmissionPlan(prim0, prim1, prim2, prim3, prim4, prim5, prim6) {
+  return SubmitJs.createSubmissionPlan(prim0, prim1, prim2, prim3, prim4, prim5, prim6);
 }
 
 function createNarrowedSegments(prim0, prim1) {
   return SubmitJs.createNarrowedSegments(prim0, prim1);
 }
 
-function executeSubmissionPlan(prim0, prim1, prim2, prim3) {
-  return SubmitJs.executeSubmissionPlan(prim0, prim1, prim2, prim3);
+function executeSubmissionPlan(prim0, prim1, prim2, prim3, prim4) {
+  return SubmitJs.executeSubmissionPlan(prim0, prim1, prim2, prim3, prim4);
 }
 
 function getGitHubConfig(prim0, prim1) {
   return SubmitJs.getGitHubConfig(prim0, prim1);
+}
+
+function getExistingPRs(prim0, prim1, prim2, prim3) {
+  return SubmitJs.getExistingPRs(prim0, prim1, prim2, prim3);
 }
 
 function formatBookmarkStatus(bookmark, existingPRs) {
@@ -66,6 +70,25 @@ function createExecutionCallbacks() {
               console.log("✅ Updated PR base for " + bookmark.name + ": " + pr.html_url);
               console.log("   New Base: " + pr.base.ref + " <- Head: " + pr.head.ref);
             }),
+          onPRDescriptionUpdateStarted: (function (bookmark, reason) {
+              var reasonText = reason === "forced" ? " (forced)" : "";
+              console.log("Updating PR description for " + bookmark.name + reasonText + "...");
+            }),
+          onPRDescriptionUpdateCompleted: (function (bookmark, pr) {
+              console.log("✅ Updated PR description for " + bookmark.name + ": " + pr.html_url);
+            }),
+          onPRDescriptionSkipped: (function (bookmark, reason) {
+              switch (reason) {
+                case "modified" :
+                    console.warn("⚠️  Skipping PR description update for " + bookmark.name + " - description was modified on GitHub. Use --force-description to override.");
+                    return ;
+                case "no-hash" :
+                    console.warn("⚠️  Skipping PR description update for " + bookmark.name + " - no tracking data. Use --force-description to override.");
+                    return ;
+                default:
+                  return ;
+              }
+            }),
           onError: (function (error, context) {
               var errorMessage = Core__Option.getOr(error.message, "Unknown error");
               console.error("❌ Error (" + context + "): " + errorMessage);
@@ -73,7 +96,29 @@ function createExecutionCallbacks() {
         };
 }
 
-async function runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, remote) {
+async function fetchDescriptionFromGitHub(jjFunctions, githubConfig, bookmark, existingPRs) {
+  console.log("📥 Fetching PR description from GitHub for " + bookmark.name + "...");
+  var prOption = existingPRs.get(bookmark.name);
+  if (prOption !== undefined) {
+    var pr = Caml_option.valFromOption(prOption);
+    if (pr !== undefined) {
+      var b = pr.body;
+      var prBody = b !== undefined ? b : "";
+      var newDescription = pr.title + "\n\n" + prBody;
+      console.log("📝 Updating local commit description for " + bookmark.name + "...");
+      await jjFunctions.setDescription(bookmark.name, newDescription);
+      console.log("✅ Successfully updated commit description for " + bookmark.name);
+      return ;
+    }
+    console.error("❌ No PR exists for bookmark " + bookmark.name + ". Create one first with submit.");
+    Process.exit(1);
+    return ;
+  }
+  console.error("❌ No PR exists for bookmark " + bookmark.name + ". Create one first with submit.");
+  Process.exit(1);
+}
+
+async function runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, remote, forceDescription) {
   console.log("🔍 Analyzing submission requirements for: " + bookmarkName);
   var analysis = SubmitJs.analyzeSubmissionGraph(changeGraph, bookmarkName);
   console.log("✅ Found stack with " + analysis.relevantSegments.length.toString() + " segment(s)");
@@ -82,7 +127,7 @@ async function runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, 
   var githubConfig = await SubmitJs.getGitHubConfig(jjFunctions, remote);
   console.log("📋 Creating submission plan...");
   var narrowedSegments = SubmitJs.createNarrowedSegments(resolvedBookmarks, analysis);
-  var plan = await createSubmissionPlan(jjFunctions, githubConfig, narrowedSegments, remote, undefined, draft);
+  var plan = await createSubmissionPlan(jjFunctions, githubConfig, narrowedSegments, remote, undefined, draft, forceDescription);
   console.log("📍 GitHub repository: " + plan.repoInfo.owner + "/" + plan.repoInfo.repo);
   resolvedBookmarks.forEach(function (bookmark) {
         console.log(formatBookmarkStatus(bookmark, plan.existingPRs));
@@ -113,7 +158,7 @@ async function runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, 
     return ;
   }
   var executionCallbacks = createExecutionCallbacks();
-  var result = await executeSubmissionPlan(jjFunctions, plan, githubConfig, Caml_option.some(executionCallbacks));
+  var result = await executeSubmissionPlan(jjFunctions, plan, githubConfig, Caml_option.some(executionCallbacks), forceDescription);
   if (result.success) {
     console.log("\n🎉 Successfully submitted stack up to " + bookmarkName + "!");
     if (result.pushedBookmarks.length > 0) {
@@ -150,6 +195,8 @@ async function runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, 
 async function submitCommand(jjFunctions, jjConfig, bookmarkName, options) {
   var dryRun = options !== undefined ? Core__Option.getOr(options.dryRun, false) : false;
   var draft = options !== undefined ? Core__Option.getOr(options.draft, false) : false;
+  var fetchDescription = options !== undefined ? Core__Option.getOr(options.fetchDescription, false) : false;
+  var forceDescription = options !== undefined ? Core__Option.getOr(options.forceDescription, false) : false;
   var remote;
   if (options !== undefined) {
     var remote$1 = options.remote;
@@ -183,7 +230,23 @@ async function submitCommand(jjFunctions, jjConfig, bookmarkName, options) {
     console.log("ℹ️  Found " + changeGraph.excludedBookmarkCount.toString() + " bookmarks on merge commits or their descendants, ignoring.\n   jj-stack works with linear stacking workflows. Consider using 'jj rebase' to linearize your history before creating stacked pull requests.");
     console.log();
   }
-  return await runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, remote);
+  if (!fetchDescription) {
+    return await runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, remote, forceDescription);
+  }
+  var targetBookmark = changeGraph.bookmarks.get(bookmarkName);
+  if (targetBookmark !== undefined) {
+    console.log("🔑 Getting GitHub authentication...");
+    var githubConfig = await SubmitJs.getGitHubConfig(jjFunctions, remote);
+    var octokit = githubConfig.octokit;
+    var owner = githubConfig.owner;
+    var repo = githubConfig.repo;
+    var existingPRs = await getExistingPRs(octokit, owner, repo, [targetBookmark]);
+    await fetchDescriptionFromGitHub(jjFunctions, githubConfig, targetBookmark, existingPRs);
+    console.log("✅ Description updated. Run submit again to push changes.");
+    return ;
+  }
+  console.error("❌ Bookmark " + bookmarkName + " not found");
+  Process.exit(1);
 }
 
 export {
@@ -193,8 +256,10 @@ export {
   createNarrowedSegments ,
   executeSubmissionPlan ,
   getGitHubConfig ,
+  getExistingPRs ,
   formatBookmarkStatus ,
   createExecutionCallbacks ,
+  fetchDescriptionFromGitHub ,
   runSubmit ,
   submitCommand ,
 }

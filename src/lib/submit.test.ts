@@ -4,6 +4,9 @@ import {
   analyzeSubmissionGraph,
   getGitHubRepoInfo,
   getExistingPRs,
+  computeDescriptionHash,
+  shouldUpdatePRDescription,
+  updatePRDescription,
 } from "./submit.js";
 import { simpleStack, stackWithExistingPRs } from "./testUtils/fixtures.js";
 import { createMockJjFunctions, createPushSpy } from "./testUtils/mockJjFunctions.js";
@@ -246,10 +249,12 @@ suite("submit", () => {
           });
         },
         onUpdatePR: (params) => {
-          gitHubSpy.updatedPRs.push({
-            pull_number: params.pull_number,
-            base: params.base,
-          });
+          if (params.base) {
+            gitHubSpy.updatedPRs.push({
+              pull_number: params.pull_number,
+              base: params.base,
+            });
+          }
         },
       });
 
@@ -817,6 +822,218 @@ suite("submit", () => {
       // - Sequential: 200ms × N bookmarks
       // - Parallel: ~200ms total (limited by slowest request)
       // This represents an N× speedup
+    });
+  });
+
+  suite("PR Description Hash Tracking", () => {
+    suite("computeDescriptionHash", () => {
+      test("computes consistent hash for same content", () => {
+        const description = "This is a test description\n\nWith multiple lines";
+        const hash1 = computeDescriptionHash(description);
+        const hash2 = computeDescriptionHash(description);
+
+        assert.strictEqual(hash1, hash2, "Same content should produce same hash");
+      });
+
+      test("produces different hashes for different content", () => {
+        const desc1 = "Description 1";
+        const desc2 = "Description 2";
+
+        const hash1 = computeDescriptionHash(desc1);
+        const hash2 = computeDescriptionHash(desc2);
+
+        assert.notEqual(hash1, hash2, "Different content should produce different hashes");
+      });
+
+      test("handles empty string", () => {
+        const hash = computeDescriptionHash("");
+        assert.ok(hash.length > 0, "Should produce valid hash for empty string");
+      });
+
+      test("handles undefined as empty", () => {
+        const hash1 = computeDescriptionHash(undefined);
+        const hash2 = computeDescriptionHash("");
+
+        assert.strictEqual(hash1, hash2, "undefined should be treated as empty string");
+      });
+
+      test("trims whitespace before hashing", () => {
+        const hash1 = computeDescriptionHash("  test  ");
+        const hash2 = computeDescriptionHash("test");
+
+        assert.strictEqual(hash1, hash2, "Should trim whitespace before hashing");
+      });
+
+      test("handles unicode characters", () => {
+        const description = "🎉 Unicode test 中文 العربية";
+        const hash = computeDescriptionHash(description);
+
+        assert.ok(hash.length > 0, "Should handle unicode characters");
+      });
+    });
+
+    suite("shouldUpdatePRDescription", () => {
+      test("returns true with reason 'forced' when forceUpdate is true", () => {
+        const result = shouldUpdatePRDescription("current body", "stored-hash", true);
+
+        assert.strictEqual(result.shouldUpdate, true, "Should update when forced");
+        assert.strictEqual(result.reason, "forced", "Reason should be 'forced'");
+      });
+
+      test("returns false with reason 'no-hash' when no hash is stored", () => {
+        const result = shouldUpdatePRDescription("current body", undefined, false);
+
+        assert.strictEqual(result.shouldUpdate, false, "Should not update when no hash stored");
+        assert.strictEqual(result.reason, "no-hash", "Reason should be 'no-hash'");
+      });
+
+      test("returns true with reason 'unchanged' when current hash matches stored hash", () => {
+        const currentBody = "Test description";
+        const currentHash = computeDescriptionHash(currentBody);
+
+        const result = shouldUpdatePRDescription(currentBody, currentHash, false);
+
+        assert.strictEqual(result.shouldUpdate, true, "Should update when hash matches");
+        assert.strictEqual(result.reason, "unchanged", "Reason should be 'unchanged'");
+      });
+
+      test("returns false with reason 'modified' when current hash differs from stored hash", () => {
+        const storedHash = computeDescriptionHash("original description");
+        const currentBody = "modified description";
+
+        const result = shouldUpdatePRDescription(currentBody, storedHash, false);
+
+        assert.strictEqual(result.shouldUpdate, false, "Should not update when modified");
+        assert.strictEqual(result.reason, "modified", "Reason should be 'modified'");
+      });
+
+      test("force flag overrides hash mismatch", () => {
+        const storedHash = computeDescriptionHash("original");
+        const currentBody = "modified";
+
+        const result = shouldUpdatePRDescription(currentBody, storedHash, true);
+
+        assert.strictEqual(result.shouldUpdate, true, "Force should override mismatch");
+        assert.strictEqual(result.reason, "forced", "Reason should be 'forced'");
+      });
+    });
+
+    suite("updatePRDescription", () => {
+      test("updates PR title and body", async () => {
+        const githubSpy = createGitHubSpy();
+        const mockOctokit = createMockOctokit({
+          existingPRs: new Map([
+            ["bookmark1", {
+              number: 123,
+              title: "Old Title",
+              body: "Old Body",
+              draft: false,
+              html_url: "https://github.com/test/repo/pull/123",
+              base: { ref: "main" },
+              head: { ref: "bookmark1" },
+              state: "open",
+            }],
+          ]),
+          onUpdatePR: (params) => {
+            githubSpy.prUpdates.push({
+              pull_number: params.pull_number,
+              title: params.title,
+              body: params.body,
+            });
+          },
+        });
+
+        await updatePRDescription(
+          mockOctokit as any,
+          "owner",
+          "repo",
+          123,
+          "New Title",
+          "New Body"
+        );
+
+        const updates = githubSpy.getPRUpdates();
+        assert.strictEqual(updates.length, 1, "Should have one PR update");
+        assert.strictEqual(updates[0].pull_number, 123, "Should update correct PR");
+        assert.strictEqual(updates[0].title, "New Title", "Should update title");
+        assert.strictEqual(updates[0].body, "New Body", "Should update body");
+      });
+
+      test("updates only title when body is undefined", async () => {
+        const githubSpy = createGitHubSpy();
+        const mockOctokit = createMockOctokit({
+          existingPRs: new Map([
+            ["bookmark1", {
+              number: 123,
+              title: "Old Title",
+              body: "Old Body",
+              draft: false,
+              html_url: "https://github.com/test/repo/pull/123",
+              base: { ref: "main" },
+              head: { ref: "bookmark1" },
+              state: "open",
+            }],
+          ]),
+          onUpdatePR: (params) => {
+            githubSpy.prUpdates.push({
+              pull_number: params.pull_number,
+              title: params.title,
+              body: params.body,
+            });
+          },
+        });
+
+        await updatePRDescription(
+          mockOctokit as any,
+          "owner",
+          "repo",
+          123,
+          "New Title",
+          undefined
+        );
+
+        const updates = githubSpy.getPRUpdates();
+        assert.strictEqual(updates[0].title, "New Title", "Should update title");
+        assert.strictEqual(updates[0].body, undefined, "Body should be undefined");
+      });
+
+      test("updates only body when title is undefined", async () => {
+        const githubSpy = createGitHubSpy();
+        const mockOctokit = createMockOctokit({
+          existingPRs: new Map([
+            ["bookmark1", {
+              number: 123,
+              title: "Old Title",
+              body: "Old Body",
+              draft: false,
+              html_url: "https://github.com/test/repo/pull/123",
+              base: { ref: "main" },
+              head: { ref: "bookmark1" },
+              state: "open",
+            }],
+          ]),
+          onUpdatePR: (params) => {
+            githubSpy.prUpdates.push({
+              pull_number: params.pull_number,
+              title: params.title,
+              body: params.body,
+            });
+          },
+        });
+
+        await updatePRDescription(
+          mockOctokit as any,
+          "owner",
+          "repo",
+          123,
+          undefined,
+          "New Body"
+        );
+
+        const updates = githubSpy.getPRUpdates();
+        assert.strictEqual(updates[0].title, undefined, "Title should be undefined");
+        assert.strictEqual(updates[0].body, "New Body", "Should update body");
+      });
     });
   });
 });

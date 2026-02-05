@@ -29,6 +29,7 @@ type pullRequest = {
   id: string,
   html_url: string,
   title: string,
+  body: option<string>,
   base: pullRequestBaseOrHead,
   head: pullRequestBaseOrHead,
   draft: bool,
@@ -99,6 +100,7 @@ external createSubmissionPlan: (
   string,
   option<'planCallbacks>,
   option<bool>,
+  option<bool>,
 ) => promise<submissionPlan> = "createSubmissionPlan"
 
 @module("../lib/submit.js")
@@ -113,13 +115,25 @@ external executeSubmissionPlan: (
   submissionPlan,
   'githubConfig,
   option<'executionCallbacks>,
+  option<bool>,
 ) => promise<submissionResult> = "executeSubmissionPlan"
 
 @module("../lib/submit.js")
 external getGitHubConfig: (JJTypes.jjFunctions, string) => promise<'githubConfig> =
   "getGitHubConfig"
 
-type submitOptions = {dryRun?: bool, draft?: bool, remote?: string}
+@module("../lib/submit.js")
+external getExistingPRs: ('octokit, string, string, array<JJTypes.bookmark>) => promise<
+  Map.t<string, option<pullRequest>>,
+> = "getExistingPRs"
+
+type submitOptions = {
+  dryRun?: bool,
+  draft?: bool,
+  remote?: string,
+  fetchDescription?: bool,
+  forceDescription?: bool,
+}
 
 /**
  * Format bookmark status for display
@@ -176,12 +190,74 @@ let createExecutionCallbacks = (): 'executionCallbacks => {
         Console.log(`   New Base: ${pr.base.ref} <- Head: ${pr.head.ref}`)
       },
     ),
+    "onPRDescriptionUpdateStarted": Some(
+      (bookmark: JJTypes.bookmark, reason: string) => {
+        let reasonText = reason == "forced" ? " (forced)" : ""
+        Console.log(`Updating PR description for ${bookmark.name}${reasonText}...`)
+      },
+    ),
+    "onPRDescriptionUpdateCompleted": Some(
+      (bookmark: JJTypes.bookmark, pr: pullRequest) => {
+        Console.log(`✅ Updated PR description for ${bookmark.name}: ${pr.html_url}`)
+      },
+    ),
+    "onPRDescriptionSkipped": Some(
+      (bookmark: JJTypes.bookmark, reason: string) => {
+        switch reason {
+        | "modified" =>
+          Console.warn(
+            `⚠️  Skipping PR description update for ${bookmark.name} - description was modified on GitHub. Use --force-description to override.`,
+          )
+        | "no-hash" =>
+          Console.warn(
+            `⚠️  Skipping PR description update for ${bookmark.name} - no tracking data. Use --force-description to override.`,
+          )
+        | _ => ()
+        }
+      },
+    ),
     "onError": Some(
       (error: Exn.t, context: string) => {
         let errorMessage = error->Exn.message->Option.getOr("Unknown error")
         Console.error(`❌ Error (${context}): ${errorMessage}`)
       },
     ),
+  }
+}
+
+/**
+ * Fetch PR description from GitHub and update local jj commit description
+ */
+let fetchDescriptionFromGitHub = async (
+  jjFunctions: JJTypes.jjFunctions,
+  githubConfig: 'githubConfig,
+  bookmark: JJTypes.bookmark,
+  existingPRs: Map.t<string, option<pullRequest>>,
+) => {
+  Console.log(`📥 Fetching PR description from GitHub for ${bookmark.name}...`)
+
+  let prOption = existingPRs->Map.get(bookmark.name)
+
+  switch prOption {
+  | None =>
+    Console.error(`❌ No PR exists for bookmark ${bookmark.name}. Create one first with submit.`)
+    exit(1)
+  | Some(None) =>
+    Console.error(`❌ No PR exists for bookmark ${bookmark.name}. Create one first with submit.`)
+    exit(1)
+  | Some(Some(pr)) =>
+    // Construct new description from PR title and body
+    let prBody = switch pr.body {
+    | Some(b) => b
+    | None => ""
+    }
+    let newDescription = pr.title ++ "\n\n" ++ prBody
+
+    // Update jj commit description
+    Console.log(`📝 Updating local commit description for ${bookmark.name}...`)
+    await jjFunctions.setDescription(bookmark.name, newDescription)
+
+    Console.log(`✅ Successfully updated commit description for ${bookmark.name}`)
   }
 }
 
@@ -192,6 +268,7 @@ let runSubmit = async (
   dryRun: bool,
   draft: bool,
   remote: string,
+  forceDescription: bool,
 ) => {
   // PHASE 1: Analyze the submission graph
   Console.log(`🔍 Analyzing submission requirements for: ${bookmarkName}`)
@@ -209,7 +286,15 @@ let runSubmit = async (
 
   Console.log(`📋 Creating submission plan...`)
   let narrowedSegments = createNarrowedSegments(resolvedBookmarks, analysis)
-  let plan = await createSubmissionPlan(jjFunctions, githubConfig, narrowedSegments, remote, None, Some(draft))
+  let plan = await createSubmissionPlan(
+    jjFunctions,
+    githubConfig,
+    narrowedSegments,
+    remote,
+    None,
+    Some(draft),
+    Some(forceDescription),
+  )
 
   // Display plan summary
   Console.log(`📍 GitHub repository: ${plan.repoInfo.owner}/${plan.repoInfo.repo}`)
@@ -265,6 +350,7 @@ let runSubmit = async (
       plan,
       githubConfig,
       Some(executionCallbacks),
+      Some(forceDescription),
     )
 
     if result.success {
@@ -317,6 +403,14 @@ let submitCommand = async (
   | Some({?draft}) => draft->Option.getOr(false)
   | None => false
   }
+  let fetchDescription = switch options {
+  | Some({?fetchDescription}) => fetchDescription->Option.getOr(false)
+  | None => false
+  }
+  let forceDescription = switch options {
+  | Some({?forceDescription}) => forceDescription->Option.getOr(false)
+  | None => false
+  }
   let remote = switch options {
   | Some({?remote}) =>
     switch remote {
@@ -356,5 +450,33 @@ let submitCommand = async (
     Console.log() // add space after the message
   }
 
-  await runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, remote)
+  // If --fetch-description flag is set, fetch and update local description, then exit
+  if fetchDescription {
+    // Get target bookmark
+    let targetBookmark = changeGraph.bookmarks->Map.get(bookmarkName)
+
+    switch targetBookmark {
+    | None =>
+      Console.error(`❌ Bookmark ${bookmarkName} not found`)
+      exit(1)
+    | Some(bookmark) =>
+      // Get GitHub config
+      Console.log(`🔑 Getting GitHub authentication...`)
+      let githubConfig = await getGitHubConfig(jjFunctions, remote)
+
+      // Get existing PRs (access githubConfig fields using JS object notation)
+      let octokit = githubConfig["octokit"]
+      let owner = githubConfig["owner"]
+      let repo = githubConfig["repo"]
+      let existingPRs = await getExistingPRs(octokit, owner, repo, [bookmark])
+
+      // Fetch and update description
+      await fetchDescriptionFromGitHub(jjFunctions, githubConfig, bookmark, existingPRs)
+
+      // Exit after fetching - don't continue with submission
+      Console.log("✅ Description updated. Run submit again to push changes.")
+    }
+  } else {
+    await runSubmit(jjFunctions, bookmarkName, changeGraph, dryRun, draft, remote, forceDescription)
+  }
 }

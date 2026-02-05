@@ -9,6 +9,7 @@ import type {
 import type { JjFunctions } from "./jjUtils.js";
 import { isGitHubRemote } from "./jjUtils.js";
 import * as v from "valibot";
+import { createHash } from "crypto";
 
 export type PullRequest = PullRequestItem | PullRequestListItem;
 type PullRequestItem = Awaited<
@@ -47,6 +48,8 @@ const PRCommentDataSchema = v.object({
       bookmarkName: v.string(),
       prUrl: v.pipe(v.string(), v.url()),
       prNumber: v.number(),
+      descriptionHash: v.optional(v.string()), // SHA-256 of PR body when last set
+      descriptionUpdatedAt: v.optional(v.string()), // ISO timestamp
     }),
   ),
 });
@@ -67,6 +70,13 @@ export interface SubmissionPlan {
     expectedBaseBranchOptions: string[];
     pr: PullRequest;
   }[];
+  bookmarksNeedingPRDescriptionUpdate: {
+    bookmark: Bookmark;
+    pr: PullRequest;
+    newTitle: string;
+    newBody: string;
+    storedHash: string | undefined;
+  }[];
   repoInfo: { owner: string; repo: string };
   existingPRs: Map<string, PullRequest>;
   remoteName: string;
@@ -85,6 +95,15 @@ export interface ExecutionCallbacks {
     newBase: string,
   ) => void;
   onPRBaseUpdateCompleted?: (bookmark: Bookmark, pr: PullRequest) => void;
+  onPRDescriptionUpdateStarted?: (
+    bookmark: Bookmark,
+    reason: "unchanged" | "forced",
+  ) => void;
+  onPRDescriptionUpdateCompleted?: (bookmark: Bookmark, pr: PullRequest) => void;
+  onPRDescriptionSkipped?: (
+    bookmark: Bookmark,
+    reason: "no-hash" | "modified",
+  ) => void;
   onError?: (error: Error, context: string) => void;
 }
 
@@ -306,6 +325,41 @@ export function generatePRDescription(
 }
 
 /**
+ * Compute SHA-256 hash of PR description for modification detection
+ */
+export function computeDescriptionHash(description: string | undefined): string {
+  const normalized = (description || "").trim();
+  return createHash("sha256").update(normalized, "utf-8").digest("hex");
+}
+
+/**
+ * Check if a PR description should be updated
+ * Returns true if safe to update (not modified externally or forced)
+ */
+export function shouldUpdatePRDescription(
+  currentPRBody: string | undefined,
+  storedHash: string | undefined,
+  forceUpdate: boolean,
+): { shouldUpdate: boolean; reason: "unchanged" | "forced" | "no-hash" | "modified" } {
+  if (forceUpdate) {
+    return { shouldUpdate: true, reason: "forced" };
+  }
+
+  if (!storedHash) {
+    // No hash stored - PR created before tracking was added
+    // Conservative: don't update unless forced
+    return { shouldUpdate: false, reason: "no-hash" };
+  }
+
+  const currentHash = computeDescriptionHash(currentPRBody);
+  if (currentHash === storedHash) {
+    return { shouldUpdate: true, reason: "unchanged" };
+  }
+
+  return { shouldUpdate: false, reason: "modified" };
+}
+
+/**
  * Create a new PR
  */
 export async function createPR(
@@ -348,6 +402,41 @@ export async function updatePRBase(
     base: newBaseBranch,
   });
 
+  return result.data;
+}
+
+/**
+ * Update the title and/or description of an existing PR
+ */
+export async function updatePRDescription(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  prNumber: number,
+  title?: string,
+  body?: string,
+): Promise<PullRequestItem> {
+  const updateParams: {
+    owner: string;
+    repo: string;
+    pull_number: number;
+    title?: string;
+    body?: string;
+  } = {
+    owner,
+    repo,
+    pull_number: prNumber,
+  };
+
+  if (title !== undefined) {
+    updateParams.title = title;
+  }
+
+  if (body !== undefined) {
+    updateParams.body = body;
+  }
+
+  const result = await octokit.rest.pulls.update(updateParams);
   return result.data;
 }
 
@@ -540,6 +629,39 @@ export function validatePRBases(
 }
 
 /**
+ * Find and parse PR comment data for a specific PR
+ */
+async function findPRCommentData(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  prNumber: number,
+): Promise<PRCommentData | null> {
+  const comments = await octokit.rest.issues.listComments({
+    owner,
+    repo,
+    issue_number: prNumber,
+  });
+
+  for (const comment of comments.data) {
+    if (comment.body?.includes("<!-- jj-stack-pr-comment -->")) {
+      try {
+        const match = comment.body.match(/<!-- jj-stack-pr-comment-data: (.+) -->/);
+        if (match?.[1]) {
+          const decoded = Buffer.from(match[1], "base64").toString("utf-8");
+          const parsed = v.parse(PRCommentDataSchema, JSON.parse(decoded));
+          return parsed;
+        }
+      } catch {
+        // Ignore parse errors
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
  * PHASE 2: Create submission plan from resolved bookmarks
  * AIDEV-NOTE: Takes exactly one bookmark per segment (enforced by CLI)
  */
@@ -550,6 +672,7 @@ export async function createSubmissionPlan(
   remoteName: string,
   callbacks?: PlanCallbacks,
   draft?: boolean,
+  forceDescriptionUpdate?: boolean,
 ): Promise<SubmissionPlan> {
   try {
     const bookmarksToSubmit = segments.map((s) => s.bookmark);
@@ -602,12 +725,54 @@ export async function createSubmissionPlan(
       }
     }
 
+    // Determine which PRs need description updates
+    const bookmarksNeedingPRDescriptionUpdate: SubmissionPlan["bookmarksNeedingPRDescriptionUpdate"] =
+      [];
+
+    for (const bookmark of bookmarksToSubmit) {
+      const existingPR = existingPRs.get(bookmark.name);
+
+      if (existingPR) {
+        // Generate what the description should be based on latest commit
+        const newTitle = generatePRTitle(bookmark.name, segments);
+        const newBody = generatePRDescription(bookmark.name, segments);
+
+        // Check if title or body changed from current PR
+        const titleChanged = existingPR.title !== newTitle;
+        const bodyChanged = existingPR.body !== newBody;
+
+        if (titleChanged || bodyChanged) {
+          // Get stored hash from comment metadata
+          const prCommentData = await findPRCommentData(
+            githubConfig.octokit,
+            githubConfig.owner,
+            githubConfig.repo,
+            existingPR.number,
+          );
+
+          const stackItem = prCommentData?.stack.find(
+            (item) => item.prNumber === existingPR.number,
+          );
+
+          // Add to update list - we'll check shouldUpdate in execution phase
+          bookmarksNeedingPRDescriptionUpdate.push({
+            bookmark,
+            pr: existingPR,
+            newTitle,
+            newBody,
+            storedHash: stackItem?.descriptionHash,
+          });
+        }
+      }
+    }
+
     const plan: SubmissionPlan = {
       targetBookmark,
       bookmarksToSubmit,
       bookmarksNeedingPush,
       bookmarksNeedingPR,
       bookmarksNeedingPRBaseUpdate,
+      bookmarksNeedingPRDescriptionUpdate,
       repoInfo: {
         owner: githubConfig.owner,
         repo: githubConfig.repo,
@@ -635,6 +800,7 @@ export async function executeSubmissionPlan(
   plan: SubmissionPlan,
   githubConfig: GitHubConfig,
   callbacks?: ExecutionCallbacks,
+  forceDescriptionUpdate?: boolean,
 ): Promise<SubmissionResult> {
   const result: SubmissionResult = {
     success: true,
@@ -692,6 +858,57 @@ export async function executeSubmissionPlan(
       } catch (error) {
         throw new Error(
           `Error updating PR base for ${bookmark.name}: ${String(error)}`,
+        );
+      }
+    }
+
+    // Update PR descriptions for bookmarks that need it
+    for (const {
+      bookmark,
+      pr,
+      newTitle,
+      newBody,
+      storedHash,
+    } of plan.bookmarksNeedingPRDescriptionUpdate) {
+      const { shouldUpdate, reason } = shouldUpdatePRDescription(
+        pr.body ?? undefined,
+        storedHash,
+        forceDescriptionUpdate ?? false,
+      );
+
+      if (!shouldUpdate) {
+        // Skip and notify
+        // Type narrowing: reason is "no-hash" | "modified" when shouldUpdate is false
+        if (reason === "no-hash" || reason === "modified") {
+          callbacks?.onPRDescriptionSkipped?.(bookmark, reason);
+        }
+        continue;
+      }
+
+      try {
+        // Type narrowing: reason is "unchanged" | "forced" when shouldUpdate is true
+        if (reason === "unchanged" || reason === "forced") {
+          callbacks?.onPRDescriptionUpdateStarted?.(bookmark, reason);
+        }
+
+        const updatedPR = await updatePRDescription(
+          githubConfig.octokit,
+          githubConfig.owner,
+          githubConfig.repo,
+          pr.number,
+          newTitle,
+          newBody,
+        );
+
+        callbacks?.onPRDescriptionUpdateCompleted?.(bookmark, updatedPR);
+
+        // Update in bookmarkToPR map for hash computation in comment update
+        bookmarkToPR.set(bookmark.name, updatedPR);
+
+        result.updatedPRs.push({ bookmark, pr: updatedPR });
+      } catch (error) {
+        throw new Error(
+          `Error updating PR description for ${bookmark.name}: ${String(error)}`,
         );
       }
     }
@@ -791,10 +1008,16 @@ export async function executeSubmissionPlan(
                 "PR not found in bookmarkToPr for bookmark in bookmarksToSubmit",
               );
             }
+
+            // Compute and store description hash
+            const descriptionHash = computeDescriptionHash(pr.body ?? undefined);
+
             return {
               bookmarkName: bookmark.name,
               prUrl: pr.html_url,
               prNumber: pr.number,
+              descriptionHash,
+              descriptionUpdatedAt: new Date().toISOString(),
             };
           }),
         ],

@@ -216,7 +216,7 @@ async function analyzeCommand(jjFunctions, jjConfig, remote, dryRun) {
   if (result !== undefined) {
     var segment = Core__Option.getExn(changeGraph.bookmarkedChangeIdToSegment.get(result[0]), undefined);
     var logEntry = Core__Option.getExn(segment[0], undefined);
-    return await SubmitCommand.runSubmit(jjFunctions, Core__Option.getExn(logEntry.localBookmarks[0], undefined), changeGraph, dryRun, result[1], remote);
+    return await SubmitCommand.runSubmit(jjFunctions, Core__Option.getExn(logEntry.localBookmarks[0], undefined), changeGraph, dryRun, result[1], remote, false);
   }
   console.log("Cancelled.");
   return PervasivesU.exit(0);

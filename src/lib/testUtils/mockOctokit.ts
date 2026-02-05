@@ -30,7 +30,9 @@ export interface MockOctokitConfig {
     owner: string;
     repo: string;
     pull_number: number;
-    base: string;
+    base?: string;
+    title?: string;
+    body?: string;
   }) => void;
   onCreateComment?: (params: {
     owner: string;
@@ -149,8 +151,8 @@ export function createMockOctokit(
             throw new Error("Mock update PR failed (configured to fail)");
           }
 
-          if (onUpdatePR && base) {
-            onUpdatePR({ owner, repo, pull_number, base });
+          if (onUpdatePR) {
+            onUpdatePR({ owner, repo, pull_number, base, title, body });
           }
 
           // Find the PR to update
@@ -242,8 +244,18 @@ export function createGitHubSpy(): {
     draft: boolean;
   }>;
   updatedPRs: Array<{ pull_number: number; base: string }>;
+  prUpdates: Array<{
+    pull_number: number;
+    title?: string;
+    body?: string;
+  }>;
   createdComments: Array<{ issue_number: number; body: string }>;
   updatedComments: Array<{ comment_id: number; body: string }>;
+  getPRUpdates: () => Array<{
+    pull_number: number;
+    title?: string;
+    body?: string;
+  }>;
   reset: () => void;
 } {
   const spy = {
@@ -254,11 +266,18 @@ export function createGitHubSpy(): {
       draft: boolean;
     }>,
     updatedPRs: [] as Array<{ pull_number: number; base: string }>,
+    prUpdates: [] as Array<{
+      pull_number: number;
+      title?: string;
+      body?: string;
+    }>,
     createdComments: [] as Array<{ issue_number: number; body: string }>,
     updatedComments: [] as Array<{ comment_id: number; body: string }>,
+    getPRUpdates: () => spy.prUpdates,
     reset: () => {
       spy.createdPRs.length = 0;
       spy.updatedPRs.length = 0;
+      spy.prUpdates.length = 0;
       spy.createdComments.length = 0;
       spy.updatedComments.length = 0;
     },

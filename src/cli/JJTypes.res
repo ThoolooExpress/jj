@@ -71,4 +71,5 @@ type jjFunctions = {
   getGitRemoteList: unit => promise<array<gitRemote>>,
   getDefaultBranch: unit => promise<string>,
   pushBookmark: (string, string) => promise<unit>,
+  setDescription: (string, string) => promise<unit>,
 }

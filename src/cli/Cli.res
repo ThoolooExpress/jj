@@ -37,6 +37,8 @@ COMMANDS:
     --draft             Create PRs as drafts
     --remote <name>     Use the specified Git remote (must be a GitHub remote)
     --no-fetch          Skip automatic git fetch before running
+    --fetch-description Fetch PR description from GitHub and update local commit
+    --force-description Force overwrite GitHub PR descriptions with local commit descriptions
 
   config get <key>      Get a config value
   config set <key> <value>  Set a config value
@@ -145,6 +147,8 @@ let main = async () => {
         "draft": {"type": "boolean", "default": false},
         "help": {"type": "boolean", "short": "h", "default": false},
         "no-fetch": {"type": "boolean", "default": false},
+        "fetch-description": {"type": "boolean", "default": false},
+        "force-description": {"type": "boolean", "default": false},
       },
       "allowPositionals": true,
     })
@@ -192,6 +196,28 @@ let main = async () => {
       | _ => Exn.raiseError("--no-fetch was used as a string")
       }
     | None => false
+    }
+    let fetchDescription = switch Js.Dict.get(parsed["values"], "fetch-description") {
+    | Some(fetchDesc) =>
+      switch fetchDesc {
+      | Boolean(b) => b
+      | _ => Exn.raiseError("--fetch-description was used as a string")
+      }
+    | None => false
+    }
+    let forceDescription = switch Js.Dict.get(parsed["values"], "force-description") {
+    | Some(forceDesc) =>
+      switch forceDesc {
+      | Boolean(b) => b
+      | _ => Exn.raiseError("--force-description was used as a string")
+      }
+    | None => false
+    }
+
+    // Validate conflicting flags
+    if fetchDescription && forceDescription {
+      Console.error("❌ Cannot use both --fetch-description and --force-description")
+      exit(1)
     }
 
     // AIDEV-NOTE: Determine autoFetch: --no-fetch flag overrides config
@@ -252,7 +278,13 @@ let main = async () => {
               jjFunctions,
               jjConfig,
               bookmarkName,
-              ~options={dryRun: isDryRun, draft: isDraft, remote: remoteName},
+              ~options={
+                dryRun: isDryRun,
+                draft: isDraft,
+                remote: remoteName,
+                fetchDescription: fetchDescription,
+                forceDescription: forceDescription,
+              },
             )
           | None => {
               Console.error("Usage: jj-stack submit <bookmark-name> [--dry-run] [--draft] [--remote <name>]")

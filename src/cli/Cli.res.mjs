@@ -28,7 +28,7 @@ function readConfig(prim) {
   return ConfigJs.readConfig();
 }
 
-var help = "🔧 jj-stack - Jujutsu Git workflow automation\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nUSAGE:\n  jj-stack [COMMAND] [OPTIONS]\n\nCOMMANDS:\n  submit <bookmark>     Submit a bookmark and all downstack bookmarks as PRs\n    --dry-run           Show what would be done without making changes\n    --draft             Create PRs as drafts\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n    --no-fetch          Skip automatic git fetch before running\n\n  config get <key>      Get a config value\n  config set <key> <value>  Set a config value\n  config list           List all config values\n\n  auth test             Test GitHub authentication\n  auth help             Show authentication help\n\n  help, --help, -h      Show this help message\n\nGLOBAL OPTIONS:\n  --no-fetch            Skip automatic git fetch (can be made persistent with config)\n\nDEFAULT BEHAVIOR:\n  Running jj-stack without arguments analyzes and displays the current\n  graph of stacked bookmarks.\n\nEXAMPLES:\n  jj-stack                        # Show change graph\n  jj-stack --no-fetch             # Show change graph without fetching\n  jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs\n  jj-stack submit feature-branch --dry-run  # Preview what would be done\n  jj-stack submit feature-branch --draft    # Create PRs as drafts\n  jj-stack submit feature-branch --remote upstream  # Use a specific remote\n  jj-stack config set autoFetch false  # Disable auto-fetch permanently\n  jj-stack auth test              # Test GitHub authentication\n\nFor more information, visit: https://github.com/keanemind/jj-stack\n";
+var help = "🔧 jj-stack - Jujutsu Git workflow automation\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nUSAGE:\n  jj-stack [COMMAND] [OPTIONS]\n\nCOMMANDS:\n  submit <bookmark>     Submit a bookmark and all downstack bookmarks as PRs\n    --dry-run           Show what would be done without making changes\n    --draft             Create PRs as drafts\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n    --no-fetch          Skip automatic git fetch before running\n    --fetch-description Fetch PR description from GitHub and update local commit\n    --force-description Force overwrite GitHub PR descriptions with local commit descriptions\n\n  config get <key>      Get a config value\n  config set <key> <value>  Set a config value\n  config list           List all config values\n\n  auth test             Test GitHub authentication\n  auth help             Show authentication help\n\n  help, --help, -h      Show this help message\n\nGLOBAL OPTIONS:\n  --no-fetch            Skip automatic git fetch (can be made persistent with config)\n\nDEFAULT BEHAVIOR:\n  Running jj-stack without arguments analyzes and displays the current\n  graph of stacked bookmarks.\n\nEXAMPLES:\n  jj-stack                        # Show change graph\n  jj-stack --no-fetch             # Show change graph without fetching\n  jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs\n  jj-stack submit feature-branch --dry-run  # Preview what would be done\n  jj-stack submit feature-branch --draft    # Create PRs as drafts\n  jj-stack submit feature-branch --remote upstream  # Use a specific remote\n  jj-stack config set autoFetch false  # Disable auto-fetch permanently\n  jj-stack auth test              # Test GitHub authentication\n\nFor more information, visit: https://github.com/keanemind/jj-stack\n";
 
 async function resolveRemoteName(remotes, userSpecified) {
   if (userSpecified !== undefined) {
@@ -107,6 +107,14 @@ async function main() {
             "no-fetch": {
               type: "boolean",
               default: false
+            },
+            "fetch-description": {
+              type: "boolean",
+              default: false
+            },
+            "force-description": {
+              type: "boolean",
+              default: false
             }
           },
           allowPositionals: true
@@ -134,6 +142,18 @@ async function main() {
     var noFetch$1 = noFetch !== undefined ? (
         typeof noFetch === "string" ? Js_exn.raiseError("--no-fetch was used as a string") : noFetch
       ) : false;
+    var fetchDesc = Js_dict.get(parsed.values, "fetch-description");
+    var fetchDescription = fetchDesc !== undefined ? (
+        typeof fetchDesc === "string" ? Js_exn.raiseError("--fetch-description was used as a string") : fetchDesc
+      ) : false;
+    var forceDesc = Js_dict.get(parsed.values, "force-description");
+    var forceDescription = forceDesc !== undefined ? (
+        typeof forceDesc === "string" ? Js_exn.raiseError("--force-description was used as a string") : forceDesc
+      ) : false;
+    if (fetchDescription && forceDescription) {
+      console.error("❌ Cannot use both --fetch-description and --force-description");
+      process.exit(1);
+    }
     var autoFetch = noFetch$1 ? false : config.autoFetch;
     var jjPathResult = await Utils.getJJPath();
     var jjConfig_binaryPath = jjPathResult.filepath;
@@ -172,7 +192,9 @@ async function main() {
             return await SubmitCommand.submitCommand(jjFunctions, jjConfig, subArg, {
                         dryRun: isDryRun,
                         draft: isDraft,
-                        remote: remoteName
+                        remote: remoteName,
+                        fetchDescription: fetchDescription,
+                        forceDescription: forceDescription
                       });
           } else {
             console.error("Usage: jj-stack submit <bookmark-name> [--dry-run] [--draft] [--remote <name>]");

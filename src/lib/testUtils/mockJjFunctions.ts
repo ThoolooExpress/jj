@@ -107,6 +107,10 @@ export function createMockJjFunctions(config: MockJjConfig = {}): JjFunctions {
 
       return Promise.resolve();
     },
+
+    setDescription: (_bookmark: string, _description: string) => {
+      return Promise.resolve();
+    },
   };
 }
 
