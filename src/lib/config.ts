@@ -5,10 +5,14 @@ import { homedir } from "os";
 
 export interface JjStackConfig {
   autoFetch: boolean;
+  slackIntro: string;
+  slackClosing: string;
 }
 
 const DEFAULT_CONFIG: JjStackConfig = {
   autoFetch: true,
+  slackIntro: ":wave: LFR on a stack of PRs:",
+  slackClosing: "TIA!",
 };
 
 function getConfigDir(): string {

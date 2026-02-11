@@ -17,61 +17,96 @@ async function configCommand(subCommand, key, value) {
       case "get" :
           if (key !== undefined) {
             var config = await ConfigJs.readConfig();
-            if (key === "autoFetch") {
-              console.log("autoFetch = " + String(config.autoFetch));
-              return ;
+            switch (key) {
+              case "autoFetch" :
+                  console.log("autoFetch = " + String(config.autoFetch));
+                  return ;
+              case "slackClosing" :
+                  console.log("slackClosing = " + config.slackClosing);
+                  return ;
+              case "slackIntro" :
+                  console.log("slackIntro = " + config.slackIntro);
+                  return ;
+              default:
+                console.error("Unknown config key: " + key);
+                console.error("Available keys: autoFetch, slackIntro, slackClosing");
+                Process.exit(1);
+                return ;
             }
-            console.error("Unknown config key: " + key);
-            console.error("Available keys: autoFetch");
+          } else {
+            console.error("Usage: jj-stack config get <key>");
             Process.exit(1);
             return ;
           }
-          console.error("Usage: jj-stack config get <key>");
-          Process.exit(1);
-          return ;
       case "list" :
           var config$1 = await ConfigJs.readConfig();
           console.log("Current configuration:");
           console.log("  autoFetch = " + String(config$1.autoFetch));
+          console.log("  slackIntro = " + config$1.slackIntro);
+          console.log("  slackClosing = " + config$1.slackClosing);
           return ;
       case "set" :
-          if (key !== undefined) {
-            if (value !== undefined) {
-              await ConfigJs.readConfig();
-              if (key === "autoFetch") {
-                var boolValue;
-                switch (value) {
-                  case "false" :
+          if (key !== undefined && value !== undefined) {
+            var config$2 = await ConfigJs.readConfig();
+            switch (key) {
+              case "autoFetch" :
+                  var boolValue;
+                  switch (value) {
+                    case "false" :
+                        boolValue = false;
+                        break;
+                    case "true" :
+                        boolValue = true;
+                        break;
+                    default:
+                      console.error("Invalid value for autoFetch: " + value);
+                      console.error("Expected: true or false");
+                      Process.exit(1);
                       boolValue = false;
-                      break;
-                  case "true" :
-                      boolValue = true;
-                      break;
-                  default:
-                    console.error("Invalid value for autoFetch: " + value);
-                    console.error("Expected: true or false");
-                    Process.exit(1);
-                    boolValue = false;
-                }
-                var newConfig = {
-                  autoFetch: boolValue
-                };
-                await ConfigJs.writeConfig(newConfig);
-                console.log("✅ Set autoFetch = " + String(boolValue));
+                  }
+                  var newConfig_slackIntro = config$2.slackIntro;
+                  var newConfig_slackClosing = config$2.slackClosing;
+                  var newConfig = {
+                    autoFetch: boolValue,
+                    slackIntro: newConfig_slackIntro,
+                    slackClosing: newConfig_slackClosing
+                  };
+                  await ConfigJs.writeConfig(newConfig);
+                  console.log("✅ Set autoFetch = " + String(boolValue));
+                  return ;
+              case "slackClosing" :
+                  var newConfig_autoFetch = config$2.autoFetch;
+                  var newConfig_slackIntro$1 = config$2.slackIntro;
+                  var newConfig$1 = {
+                    autoFetch: newConfig_autoFetch,
+                    slackIntro: newConfig_slackIntro$1,
+                    slackClosing: value
+                  };
+                  await ConfigJs.writeConfig(newConfig$1);
+                  console.log("✅ Set slackClosing = " + value);
+                  return ;
+              case "slackIntro" :
+                  var newConfig_autoFetch$1 = config$2.autoFetch;
+                  var newConfig_slackClosing$1 = config$2.slackClosing;
+                  var newConfig$2 = {
+                    autoFetch: newConfig_autoFetch$1,
+                    slackIntro: value,
+                    slackClosing: newConfig_slackClosing$1
+                  };
+                  await ConfigJs.writeConfig(newConfig$2);
+                  console.log("✅ Set slackIntro = " + value);
+                  return ;
+              default:
+                console.error("Unknown config key: " + key);
+                console.error("Available keys: autoFetch, slackIntro, slackClosing");
+                Process.exit(1);
                 return ;
-              }
-              console.error("Unknown config key: " + key);
-              console.error("Available keys: autoFetch");
-              Process.exit(1);
-              return ;
             }
+          } else {
             console.error("Usage: jj-stack config set <key> <value>");
             Process.exit(1);
             return ;
           }
-          console.error("Usage: jj-stack config set <key> <value>");
-          Process.exit(1);
-          return ;
       default:
         
     }
@@ -83,7 +118,7 @@ async function configCommand(subCommand, key, value) {
   console.error("  set <key> <value> Set a config value");
   console.error("  list              List all config values");
   console.error("");
-  console.error("Available keys: autoFetch");
+  console.error("Available keys: autoFetch, slackIntro, slackClosing");
   Process.exit(1);
 }
 

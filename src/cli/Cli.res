@@ -14,7 +14,11 @@ external createJjFunctions: JJTypes.jjConfig => JJTypes.jjFunctions = "createJjF
 @module("../lib/jjUtils.js")
 external isGitHubRemote: string => bool = "isGitHubRemote"
 
-type jjStackConfig = {autoFetch: bool}
+type jjStackConfig = {
+  autoFetch: bool,
+  slackIntro: string,
+  slackClosing: string,
+}
 @module("../lib/config.js")
 external readConfig: unit => promise<jjStackConfig> = "readConfig"
 
@@ -40,9 +44,13 @@ COMMANDS:
     --fetch-description Fetch PR description from GitHub and update local commit
     --force-description Force overwrite GitHub PR descriptions with local commit descriptions
 
+  slack <bookmark>      Generate a Slack message for PR review requests
+    --remote <name>     Use the specified Git remote (must be a GitHub remote)
+
   config get <key>      Get a config value
   config set <key> <value>  Set a config value
   config list           List all config values
+                        Available keys: autoFetch, slackIntro, slackClosing
 
   auth test             Test GitHub authentication
   auth help             Show authentication help
@@ -63,6 +71,7 @@ EXAMPLES:
   jj-stack submit feature-branch --dry-run  # Preview what would be done
   jj-stack submit feature-branch --draft    # Create PRs as drafts
   jj-stack submit feature-branch --remote upstream  # Use a specific remote
+  jj-stack slack feature-branch   # Generate Slack message for PR reviews
   jj-stack config set autoFetch false  # Disable auto-fetch permanently
   jj-stack auth test              # Test GitHub authentication
 
@@ -227,6 +236,32 @@ let main = async () => {
       config.autoFetch
     }
 
+    // AIDEV-NOTE: Handle commands that don't need remote resolution first
+    switch command {
+    | Some("config") =>
+      await ConfigCommand.configCommand(
+        subArg,
+        Belt.Array.get(positionals, 2),
+        Belt.Array.get(positionals, 3),
+      )
+      exit(0)
+    | Some("auth") =>
+      if isHelp {
+        AuthCommand.authHelpCommand()
+      } else {
+        switch subArg {
+        | Some("test") => await AuthCommand.authTestCommand()
+        | _ => AuthCommand.authHelpCommand()
+        }
+      }
+      exit(0)
+    | Some("help") => {
+        Console.log(help)
+        exit(0)
+      }
+    | _ => () // Continue to remote-requiring commands
+    }
+
     // AIDEV-NOTE: Initialize JJ functions once during CLI startup for efficiency
     let jjPathResult = await Utils.getJJPath()
     let jjConfig: JJTypes.jjConfig = {
@@ -235,7 +270,7 @@ let main = async () => {
     }
     let jjFunctions = createJjFunctions(jjConfig)
 
-    // AIDEV-NOTE: Always resolve remote name before command dispatch
+    // AIDEV-NOTE: Resolve remote name for commands that need it
     let remotes = await jjFunctions.getGitRemoteList()
     let remoteName = await resolveRemoteName(remotes, remoteOpt)
 
@@ -253,21 +288,6 @@ let main = async () => {
       }
     | Some(cmd) =>
       switch cmd {
-      | "config" =>
-        await ConfigCommand.configCommand(
-          subArg,
-          Belt.Array.get(positionals, 2),
-          Belt.Array.get(positionals, 3),
-        )
-      | "auth" =>
-        if isHelp {
-          AuthCommand.authHelpCommand()
-        } else {
-          switch subArg {
-          | Some("test") => await AuthCommand.authTestCommand()
-          | _ => AuthCommand.authHelpCommand()
-          }
-        }
       | "submit" =>
         if isHelp {
           Console.error("Usage: jj-stack submit <bookmark-name> [--dry-run] [--draft] [--remote <name>]")
@@ -292,7 +312,25 @@ let main = async () => {
             }
           }
         }
-      | "help" => Console.log(help)
+      | "slack" =>
+        if isHelp {
+          Console.error("Usage: jj-stack slack <bookmark-name> [--remote <name>]")
+        } else {
+          switch subArg {
+          | Some(bookmarkName) =>
+            await SlackCommand.slackCommand(
+              jjFunctions,
+              bookmarkName,
+              remoteName,
+              config.slackIntro,
+              config.slackClosing,
+            )
+          | None => {
+              Console.error("Usage: jj-stack slack <bookmark-name> [--remote <name>]")
+              exit(1)
+            }
+          }
+        }
       | _ => {
           Console.error(`Unrecognized command: ${cmd}\n`)
           Console.log(help)

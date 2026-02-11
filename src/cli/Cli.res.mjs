@@ -7,6 +7,7 @@ import * as Js_dict from "rescript/lib/es6/js_dict.js";
 import * as Nodeutil from "node:util";
 import * as Belt_Array from "rescript/lib/es6/belt_Array.js";
 import * as AuthCommand from "./AuthCommand.res.mjs";
+import * as SlackCommand from "./SlackCommand.res.mjs";
 import * as ConfigCommand from "./ConfigCommand.res.mjs";
 import * as SubmitCommand from "./SubmitCommand.res.mjs";
 import * as AnalyzeCommand from "./AnalyzeCommand.res.mjs";
@@ -28,7 +29,7 @@ function readConfig(prim) {
   return ConfigJs.readConfig();
 }
 
-var help = "🔧 jj-stack - Jujutsu Git workflow automation\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nUSAGE:\n  jj-stack [COMMAND] [OPTIONS]\n\nCOMMANDS:\n  submit <bookmark>     Submit a bookmark and all downstack bookmarks as PRs\n    --dry-run           Show what would be done without making changes\n    --draft             Create PRs as drafts\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n    --no-fetch          Skip automatic git fetch before running\n    --fetch-description Fetch PR description from GitHub and update local commit\n    --force-description Force overwrite GitHub PR descriptions with local commit descriptions\n\n  config get <key>      Get a config value\n  config set <key> <value>  Set a config value\n  config list           List all config values\n\n  auth test             Test GitHub authentication\n  auth help             Show authentication help\n\n  help, --help, -h      Show this help message\n\nGLOBAL OPTIONS:\n  --no-fetch            Skip automatic git fetch (can be made persistent with config)\n\nDEFAULT BEHAVIOR:\n  Running jj-stack without arguments analyzes and displays the current\n  graph of stacked bookmarks.\n\nEXAMPLES:\n  jj-stack                        # Show change graph\n  jj-stack --no-fetch             # Show change graph without fetching\n  jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs\n  jj-stack submit feature-branch --dry-run  # Preview what would be done\n  jj-stack submit feature-branch --draft    # Create PRs as drafts\n  jj-stack submit feature-branch --remote upstream  # Use a specific remote\n  jj-stack config set autoFetch false  # Disable auto-fetch permanently\n  jj-stack auth test              # Test GitHub authentication\n\nFor more information, visit: https://github.com/keanemind/jj-stack\n";
+var help = "🔧 jj-stack - Jujutsu Git workflow automation\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\nUSAGE:\n  jj-stack [COMMAND] [OPTIONS]\n\nCOMMANDS:\n  submit <bookmark>     Submit a bookmark and all downstack bookmarks as PRs\n    --dry-run           Show what would be done without making changes\n    --draft             Create PRs as drafts\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n    --no-fetch          Skip automatic git fetch before running\n    --fetch-description Fetch PR description from GitHub and update local commit\n    --force-description Force overwrite GitHub PR descriptions with local commit descriptions\n\n  slack <bookmark>      Generate a Slack message for PR review requests\n    --remote <name>     Use the specified Git remote (must be a GitHub remote)\n\n  config get <key>      Get a config value\n  config set <key> <value>  Set a config value\n  config list           List all config values\n                        Available keys: autoFetch, slackIntro, slackClosing\n\n  auth test             Test GitHub authentication\n  auth help             Show authentication help\n\n  help, --help, -h      Show this help message\n\nGLOBAL OPTIONS:\n  --no-fetch            Skip automatic git fetch (can be made persistent with config)\n\nDEFAULT BEHAVIOR:\n  Running jj-stack without arguments analyzes and displays the current\n  graph of stacked bookmarks.\n\nEXAMPLES:\n  jj-stack                        # Show change graph\n  jj-stack --no-fetch             # Show change graph without fetching\n  jj-stack submit feature-branch  # Submit feature-branch and downstack as PRs\n  jj-stack submit feature-branch --dry-run  # Preview what would be done\n  jj-stack submit feature-branch --draft    # Create PRs as drafts\n  jj-stack submit feature-branch --remote upstream  # Use a specific remote\n  jj-stack slack feature-branch   # Generate Slack message for PR reviews\n  jj-stack config set autoFetch false  # Disable auto-fetch permanently\n  jj-stack auth test              # Test GitHub authentication\n\nFor more information, visit: https://github.com/keanemind/jj-stack\n";
 
 async function resolveRemoteName(remotes, userSpecified) {
   if (userSpecified !== undefined) {
@@ -155,6 +156,28 @@ async function main() {
       process.exit(1);
     }
     var autoFetch = noFetch$1 ? false : config.autoFetch;
+    if (command !== undefined) {
+      switch (command) {
+        case "auth" :
+            if (isHelp || subArg !== "test") {
+              AuthCommand.authHelpCommand();
+            } else {
+              await AuthCommand.authTestCommand();
+            }
+            process.exit(0);
+            break;
+        case "config" :
+            await ConfigCommand.configCommand(subArg, Belt_Array.get(positionals, 2), Belt_Array.get(positionals, 3));
+            process.exit(0);
+            break;
+        case "help" :
+            console.log(help);
+            process.exit(0);
+            break;
+        default:
+          
+      }
+    }
     var jjPathResult = await Utils.getJJPath();
     var jjConfig_binaryPath = jjPathResult.filepath;
     var jjConfig = {
@@ -173,17 +196,17 @@ async function main() {
       }
     }
     switch (command) {
-      case "auth" :
-          if (isHelp || subArg !== "test") {
-            return AuthCommand.authHelpCommand();
+      case "slack" :
+          if (isHelp) {
+            console.error("Usage: jj-stack slack <bookmark-name> [--remote <name>]");
+            return ;
+          } else if (subArg !== undefined) {
+            return await SlackCommand.slackCommand(jjFunctions, subArg, remoteName, config.slackIntro, config.slackClosing);
           } else {
-            return await AuthCommand.authTestCommand();
+            console.error("Usage: jj-stack slack <bookmark-name> [--remote <name>]");
+            process.exit(1);
+            return ;
           }
-      case "config" :
-          return await ConfigCommand.configCommand(subArg, Belt_Array.get(positionals, 2), Belt_Array.get(positionals, 3));
-      case "help" :
-          console.log(help);
-          return ;
       case "submit" :
           if (isHelp) {
             console.error("Usage: jj-stack submit <bookmark-name> [--dry-run] [--draft] [--remote <name>]");
